@@ -12,6 +12,7 @@ const allowedTypes: JobType[] = [
   'run_routing',
   'score_compilation',
   'registration_sync',
+  'gpa_documents_process',
   ...ESSAY_JOB_TYPES
 ]
 
@@ -38,6 +39,15 @@ export default defineEventHandler(async (event) => {
     const active = await hasConflictingJob(body.type, body.cycleId, payload.applicationId)
     if (active) throw createError({ statusCode: 409, statusMessage: 'An overlapping routing job is already in progress' })
     body.payload = { scope: payload.scope || 'limited', applicationId: payload.applicationId, labelId: payload.labelId, currentStageId: payload.currentStageId, limit: payload.limit || 250, dryRun: payload.dryRun === true, excludeSubmissionIds: payload.excludeSubmissionIds }
+  }
+
+  if (body.type === 'gpa_documents_process') {
+    const payload = body.payload || {}
+    if ((payload.dryRun != null && typeof payload.dryRun !== 'boolean')
+      || (payload.submissionIds != null && (!Array.isArray(payload.submissionIds) || !payload.submissionIds.every((id: unknown) => typeof id === 'string')))) {
+      throw createError({ statusCode: 400, statusMessage: 'Invalid GPA document scope or dry-run setting' })
+    }
+    body.payload = { submissionIds: Array.isArray(payload.submissionIds) ? payload.submissionIds : undefined, dryRun: payload.dryRun === true }
   }
 
   if (body.type === 'gpa_status_label_sync') {

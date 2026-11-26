@@ -63,6 +63,13 @@ export const pageHelp = {
     gettingStarted: 'Select a cycle, then use GPA Status or Final GPA Source to focus the list. Expand a row when staff need to see every source available for that student.',
     important: ['Final GPA comes from the stored completion refresh and follows the configured source precedence.', 'The duplicate student-number table appears while viewing DPSCD / PowerSchool records and covers the entire selected cycle regardless of pagination.', 'Opt-In files are matched using Submission IDs. Only non-withdrawn submissions represented in the files are updated, and stale GPA records for withdrawn submissions are cleared on import.', 'Missing Opt-In labels, invalid grades, unmatched rows, and enrollment warnings need attention. A preview does not mean every row will be imported successfully.', 'This page uploads Opt-In files; the DPSCD section reports the latest DPSCD/PowerSchool import rather than providing a DPSCD upload control.']
   },
+  gpaDocuments: {
+    title: 'GPA Documents',
+    purpose: 'Review GPAs extracted by AI from applicants’ uploaded academic documents before they are used in processing.',
+    tasks: ['Filter document runs by state and search by student name or Submission ID.', 'Open a run to compare the extracted student name, school, and grade level against the applicant.', 'Check the coverage matrix, every extracted course row and its classification, printed GPA candidates, and the computed core/total GPA.', 'View the original uploaded file when checking an extracted value.', 'Accept a proposed GPA, optionally with a corrected value, or reject or retry the extraction.'],
+    gettingStarted: 'Select a cycle, start with Needs review, and open a run. Confirm the document belongs to the applicant, the required core coverage is present, and the extracted grades look right before accepting.',
+    important: ['Extracted values are proposals: a staff member must accept them before they become a GPA source, unless auto-accept is explicitly enabled in the application scoring configuration.', 'Accepting an incomplete-coverage result applies a reduced multiplier; rejecting a run removes any previously accepted files GPA for that submission.', 'A complete accepted files GPA is used after GPA Recording, qualifying DPSCD, and Opt-In sources, and before a Partial GPA review. A completed human GPA Recording review still takes precedence.', 'Processing runs as a background job and can be scoped to selected submissions or the whole cycle; it is limited to submissions carrying the OOD label without the Opt-In label.']
+  },
   cycles: {
     title: 'Cycles',
     purpose: 'Organize admissions work into separate periods so that each year’s applications and processing can be managed together.',

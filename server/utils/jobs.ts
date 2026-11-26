@@ -36,7 +36,8 @@ export const JOB_TYPES: { value: JobType, label: string }[] = [
   { value: 'essay_finish_scoring', label: 'Essay — Finish Scoring' },
   { value: 'registration_sync', label: 'Registration sync' },
   { value: 'exam_schedule_finalize', label: 'Exam schedule — finalize & send' },
-  { value: 'editing_reminder_send', label: 'Editing follow-up — send reminders' }
+  { value: 'editing_reminder_send', label: 'Editing follow-up — send reminders' },
+  { value: 'gpa_documents_process', label: 'GPA documents — process' }
 ]
 
 interface HandlerResult {
@@ -406,6 +407,50 @@ const jobHandlers: Record<JobType, (job: HydratedDocument<Job>, context: JobCont
   optin_gpa_commit: async (job, { setProgress, submittable }) => {
     const result = await commitOptInGpaUpload(String(job.payload.uploadId), setProgress, submittable)
     await queueReviewCompletionRefresh(job)
+    return { result }
+  },
+
+  gpa_documents_process: async (job, { setProgress, submittable }) => {
+    const { processGpaDocumentsForSubmission } = await import('./gpaDocumentRun')
+    const { SubmissionModel } = await import('../models/Submission')
+    const dryRun = job.payload?.dryRun === true
+    const explicitIds = Array.isArray(job.payload?.submissionIds) ? job.payload.submissionIds.filter((id: unknown): id is string => typeof id === 'string') : []
+    const submissionIds = explicitIds.length
+      ? explicitIds
+      : (await SubmissionModel.find({ cycleId: job.cycleId }).select('submissionId').lean()).map(s => s.submissionId)
+    const result = {
+      total: submissionIds.length,
+      processed: 0,
+      proposed: 0,
+      accepted: 0,
+      needsReview: 0,
+      skipped: 0,
+      dryRun: dryRun === true,
+      submissions: [] as { submissionId: string, state: string, issues: number, coreGpa?: number | null, skippedReason?: string }[]
+    }
+    await setProgress({ phase: 'processing', total: submissionIds.length, processed: 0, percent: 0, message: `Processing GPA documents for ${submissionIds.length} submissions` })
+    for (const submissionId of submissionIds) {
+      try {
+        const output = await processGpaDocumentsForSubmission({
+          cycleId: job.cycleId,
+          submissionId,
+          jobId: String(job._id),
+          dryRun,
+          submittable
+        })
+        result.processed += 1
+        if (output.state === 'accepted') result.accepted += 1
+        else if (output.state === 'needs_review') result.needsReview += 1
+        else if (output.state === 'proposed') result.proposed += 1
+        else if (output.state === 'skipped') result.skipped += 1
+        result.submissions.push({ submissionId, state: output.state, issues: output.issues, coreGpa: output.coreGpa ?? undefined, skippedReason: output.skippedReason })
+      } catch (error) {
+        result.processed += 1
+        result.submissions.push({ submissionId, state: 'error', issues: 0, skippedReason: (error as Error).message })
+      }
+      await setProgress({ processed: result.processed, message: `Processed ${result.processed} / ${result.total} submissions` })
+    }
+    if (!dryRun && result.accepted > 0) await queueReviewCompletionRefresh(job)
     return { result }
   },
 

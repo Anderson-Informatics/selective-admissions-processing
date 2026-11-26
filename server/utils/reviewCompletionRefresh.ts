@@ -91,7 +91,8 @@ export function buildReviewCompletionForSubmission(
     gpaStatus: resolvedGpa.status,
     resolvedGpa,
     gpaDpscd: Boolean(gpa?.dpscd),
-    gpaOptIn: Boolean(gpa?.optIn)
+    gpaOptIn: Boolean(gpa?.optIn),
+    gpaFiles: Boolean(gpa?.files?.runId)
   }
 }
 
@@ -178,7 +179,8 @@ export async function refreshReviewCompletion(options: RefreshOptions): Promise<
             resolvedSource: completion.resolvedGpa.source,
             hasResolvedGpa: completion.resolvedGpa.cumulativeGpa != null,
             semesters: partialReview?.mappedData?.Semesters,
-            quartersAvailable: gpaRecord?.dpscd?.quartersAvailable
+            quartersAvailable: gpaRecord?.dpscd?.quartersAvailable,
+            filesMultiplier: gpaRecord?.files?.multiplier
           }, scoring.multiplierMap)
           const gpaBonusEligible = deriveGpaBonusEligible({
             reviews: submissionReviews as RoutingReview[],
@@ -224,6 +226,7 @@ export async function refreshReviewCompletion(options: RefreshOptions): Promise<
                 gpaStatus: completion.gpaStatus,
                 gpaDpscd: completion.gpaDpscd,
                 gpaOptIn: completion.gpaOptIn,
+                gpaFiles: completion.gpaFiles,
                 roundKey: round.key,
                 roundName: round.name,
                 roundStatus: round.status

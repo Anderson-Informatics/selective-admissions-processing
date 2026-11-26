@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { deriveGpaBonusEligible } from './gpaScoring'
+import { deriveGpaBonusEligible, deriveGpaMultiplier } from './gpaScoring'
 
 vi.mock('../models/Metadata', () => ({ MetadataModel: { findOne: vi.fn() } }))
 
@@ -75,6 +75,21 @@ describe('deriveGpaBonusEligible', () => {
     })).toBe(false)
   })
 
+  it('grants the bonus for a complete accepted files record only', () => {
+    expect(deriveGpaBonusEligible({
+      reviews: [],
+      gpa: { files: { runId: 'r1', cumulativeGpa: 3.5, complete: true } }
+    })).toBe(true)
+    expect(deriveGpaBonusEligible({
+      reviews: [],
+      gpa: { files: { runId: 'r1', cumulativeGpa: 3.5, complete: false } }
+    })).toBe(false)
+    expect(deriveGpaBonusEligible({
+      reviews: [],
+      gpa: { files: { runId: 'r1' } }
+    })).toBe(false)
+  })
+
   it('uses the latest completed bonus review', () => {
     const input = {
       reviews: [
@@ -83,5 +98,13 @@ describe('deriveGpaBonusEligible', () => {
       ]
     }
     expect(deriveGpaBonusEligible(input)).toBe(false)
+  })
+})
+
+describe('deriveGpaMultiplier', () => {
+  it('returns 1 for a complete files source and the stamped value otherwise', () => {
+    expect(deriveGpaMultiplier({ resolvedSource: 'files', hasResolvedGpa: true, filesMultiplier: 1 })).toBe(1)
+    expect(deriveGpaMultiplier({ resolvedSource: 'files', hasResolvedGpa: true, filesMultiplier: 0.6 })).toBe(0.6)
+    expect(deriveGpaMultiplier({ resolvedSource: 'files', hasResolvedGpa: false, filesMultiplier: 1 })).not.toBe(1)
   })
 })

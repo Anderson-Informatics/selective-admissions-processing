@@ -104,6 +104,32 @@ describe('review completion evaluator', () => {
     })
   })
 
+  it('resolves an accepted files GPA after Opt-In and before Partial', () => {
+    const files = { runId: 'run-1', cumulativeGpa: 3.1, complete: true, multiplier: 1 }
+    expect(resolveGpa(context({ gpa: { files } }))).toEqual({ status: 'Complete', cumulativeGpa: 3.1, source: 'files' })
+    // Opt-In still outranks files
+    expect(resolveGpa(context({ gpa: { files, optIn: { cumulativeGpa: 3.8 } } }))).toEqual({
+      status: 'Complete', cumulativeGpa: 3.8, source: 'optIn'
+    })
+    // files still outranks a partial review
+    const partial = { stageId: 'p', stageName: 'Partial GPA', status: 'complete', mappedData: { PartialGPA: '2.5' } }
+    expect(resolveGpa(context({ reviews: [partial], gpa: { files } }))).toEqual({
+      status: 'Complete', cumulativeGpa: 3.1, source: 'files'
+    })
+    // partial-coverage acceptance resolves as Partial
+    expect(resolveGpa(context({ gpa: { files: { ...files, complete: false, multiplier: 0.6 } } }))).toEqual({
+      status: 'Partial', cumulativeGpa: 3.1, source: 'files'
+    })
+    // without an accepted run the files data is inert
+    expect(resolveGpa(context({ gpa: { files: { cumulativeGpa: 3.1 } } }))).toEqual({
+      status: 'Incomplete', cumulativeGpa: null, source: null
+    })
+    // recording still outranks files
+    expect(resolveGpa(context({ reviews: [recordingReview(2.0)], gpa: { files } }))).toEqual({
+      status: 'Complete', cumulativeGpa: 2.0, source: 'recording'
+    })
+  })
+
   it('classifies an uploaded Opt-In GPA with explicitly insufficient attendance as Opt-In Partial', () => {
     const partial = context({
       submission: { ...context().submission, mappedFields: { CumulativeGPA: 3.5 } },

@@ -43,14 +43,27 @@ export interface OptInGpa {
   importedAt?: Date
 }
 
+export interface FilesGpa {
+  runId?: string
+  revision?: number
+  cumulativeGpa?: number
+  method?: string
+  scope?: string
+  complete?: boolean
+  multiplier?: number
+  acceptedAt?: Date
+  acceptedBy?: string
+}
+
 export interface GpaRecord {
   cycleId: string
   submissionId: string
   submissionIdInt?: number
   dpscd?: DpscdGpa
   optIn?: OptInGpa
+  files?: FilesGpa
   resolvedCumulativeGpa?: number | null
-  resolvedSource?: 'recording' | 'dpscd' | 'optIn' | 'partial' | null
+  resolvedSource?: 'recording' | 'dpscd' | 'optIn' | 'files' | 'partial' | null
   gpaMultiplier?: number | null
   gpaBonusEligible?: boolean
   gpaBonus?: number | null
@@ -103,6 +116,17 @@ const gpaRecordSchema = new Schema<GpaRecord>({
     sourceFile: String,
     uploadId: String,
     importedAt: Date
+  },
+  files: {
+    runId: String,
+    revision: Number,
+    cumulativeGpa: Number,
+    method: String,
+    scope: String,
+    complete: Boolean,
+    multiplier: Number,
+    acceptedAt: Date,
+    acceptedBy: String
   },
   resolvedCumulativeGpa: Number,
   resolvedSource: String,

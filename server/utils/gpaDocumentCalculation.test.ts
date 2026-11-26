@@ -1,0 +1,199 @@
+import { describe, expect, it } from 'vitest'
+import { calculateGpaDocument, canAutoAccept, matchStudentName, partialAcceptanceMultiplier, TERM_WEIGHTS } from './gpaDocumentCalculation'
+import { normalizeGpaDocumentsPolicy, normalizeCourseName } from './gpaDocumentPolicy'
+import type { DocumentExtraction } from './gpaDocumentExtraction'
+
+const policy = (overrides: Record<string, unknown> = {}) => normalizeGpaDocumentsPolicy({
+  enabled: true,
+  requiredSchoolYears: ['2024-25', '2025-26'],
+  ...overrides
+})
+
+const baseExtraction = (courses: DocumentExtraction['courses'], extras: Partial<DocumentExtraction> = {}): DocumentExtraction => ({
+  studentName: 'Jane Doe',
+  schoolName: 'Lincoln Middle',
+  gradeLevel: '8',
+  documentType: 'report_card',
+  legible: true,
+  printedGpas: [],
+  courses,
+  ...extras
+})
+
+function fullCoverageCourses(schoolYear = '2025-26', quarters = ['Q1', 'Q2', 'Q3', 'Q4']): DocumentExtraction['courses'] {
+  const out: DocumentExtraction['courses'] = []
+  for (const name of ['Math', 'English', 'Science', 'Social Studies']) {
+    for (const q of quarters) {
+      out.push({ name, schoolYear, term: 'quarter', termLabel: q, gradeRaw: 'A', gradeLetter: 'A' })
+    }
+  }
+  return out
+}
+
+const APPLICANT = { firstName: 'Jane', lastName: 'Doe', fullName: 'Jane Doe' }
+
+describe('matchStudentName', () => {
+  it('matches exact names', () => {
+    expect(matchStudentName('Jane Doe', APPLICANT)).toBe('match')
+    expect(matchStudentName('DOE, JANE', APPLICANT)).toBe('match')
+    expect(matchStudentName('Jane A. Doe', APPLICANT)).toBe('match')
+  })
+  it('returns ambiguous on surname-only agreement', () => {
+    expect(matchStudentName('John Doe', APPLICANT)).toBe('ambiguous')
+  })
+  it('returns mismatch for different names', () => {
+    expect(matchStudentName('Alex Smith', APPLICANT)).toBe('mismatch')
+  })
+  it('returns missing when no name visible', () => {
+    expect(matchStudentName(undefined, APPLICANT)).toBe('missing')
+  })
+})
+
+describe('calculateGpaDocument', () => {
+  it('computes a complete core GPA at 1.5 years of coverage', () => {
+    const courses = [...fullCoverageCourses('2024-25'), ...fullCoverageCourses('2025-26', ['Q1', 'Q2'])]
+    const output = calculateGpaDocument({
+      extractions: [{ fileId: 'f1', extraction: baseExtraction(courses) }],
+      applicant: APPLICANT,
+      roundKey: '1',
+      policy: policy()
+    })
+    const core = output.results.find(r => r.scope === 'core')!
+    expect(core.coverageYears).toBeCloseTo(1.5)
+    expect(core.value).toBeCloseTo(4.0)
+    expect(core.complete).toBe(true)
+    expect(output.nameCheck).toBe('match')
+  })
+
+  it('flags incomplete coverage below 1.5 years', () => {
+    const output = calculateGpaDocument({
+      extractions: [{ fileId: 'f1', extraction: baseExtraction(fullCoverageCourses('2025-26')) }],
+      applicant: APPLICANT,
+      policy: policy()
+    })
+    const core = output.results.find(r => r.scope === 'core')!
+    expect(core.coverageYears).toBeCloseTo(1.0)
+    expect(core.complete).toBe(false)
+    expect(output.issues.some(i => i.code === 'COVERAGE_INSUFFICIENT' && i.severity === 'blocking')).toBe(true)
+    expect(output.issues.some(i => i.code === 'SCHOOL_YEAR_MISSING')).toBe(true)
+  })
+
+  it('flags periods missing a full core set', () => {
+    // Only math+science (2 areas) in a quarter
+    const courses: DocumentExtraction['courses'] = [
+      { name: 'Math', schoolYear: '2025-26', term: 'quarter', termLabel: 'Q1', gradeRaw: 'A' },
+      { name: 'Science', schoolYear: '2025-26', term: 'quarter', termLabel: 'Q1', gradeRaw: 'B' }
+    ]
+    const output = calculateGpaDocument({
+      extractions: [{ fileId: 'f1', extraction: baseExtraction(courses) }],
+      applicant: APPLICANT,
+      policy: policy()
+    })
+    expect(output.issues.some(i => i.code === 'PERIOD_INCOMPLETE_CORE')).toBe(true)
+  })
+
+  it('does not auto-accept non-letter grades', () => {
+    const courses: DocumentExtraction['courses'] = [
+      { name: 'Math', schoolYear: '2025-26', term: 'semester', termLabel: 'S1', gradeRaw: '94%' }
+    ]
+    const output = calculateGpaDocument({
+      extractions: [{ fileId: 'f1', extraction: baseExtraction(courses) }],
+      applicant: APPLICANT,
+      policy: policy({ autoAccept: true })
+    })
+    expect(output.issues.some(i => i.code === 'GRADE_PERCENTAGE')).toBe(true)
+    expect(canAutoAccept(output, policy({ autoAccept: true }))).toBe(false)
+  })
+
+  it('flags plus/minus letter grades for review', () => {
+    const courses: DocumentExtraction['courses'] = [
+      { name: 'Math', schoolYear: '2025-26', term: 'quarter', termLabel: 'Q1', gradeRaw: 'A-' }
+    ]
+    const output = calculateGpaDocument({
+      extractions: [{ fileId: 'f1', extraction: baseExtraction(courses) }],
+      applicant: APPLICANT,
+      policy: policy()
+    })
+    expect(output.issues.some(i => i.code === 'GRADE_PLUS_MINUS')).toBe(true)
+  })
+
+  it('blocks on illegible or progress-report documents', () => {
+    const output = calculateGpaDocument({
+      extractions: [{ fileId: 'f1', extraction: baseExtraction([], { documentType: 'progress_report' }) }],
+      applicant: APPLICANT,
+      policy: policy()
+    })
+    expect(output.issues.some(i => i.code === 'PROGRESS_REPORT' && i.severity === 'blocking')).toBe(true)
+  })
+
+  it('dedupes repeated course rows and flags grade conflicts', () => {
+    const row = { name: 'Math', schoolYear: '2025-26', term: 'quarter' as const, termLabel: 'Q1' }
+    const courses: DocumentExtraction['courses'] = [
+      { ...row, gradeRaw: 'A', gradeLetter: 'A' },
+      { ...row, gradeRaw: 'B', gradeLetter: 'B' }
+    ]
+    const output = calculateGpaDocument({
+      extractions: [{ fileId: 'f1', extraction: baseExtraction(courses) }],
+      applicant: APPLICANT,
+      policy: policy()
+    })
+    expect(output.courses.filter(c => c.duplicate).length).toBe(1)
+    expect(output.issues.some(i => i.code === 'DUPLICATE_CONFLICT')).toBe(true)
+  })
+
+  it('enforces the current-year requirement only for configured rounds', () => {
+    const courses = [...fullCoverageCourses('2024-25'), ...fullCoverageCourses('2025-26', ['Q1', 'Q2'])]
+    const p = policy({ currentSchoolYear: '2026-27', currentYearRequiredRounds: ['2'] })
+    const r1 = calculateGpaDocument({ extractions: [{ fileId: 'f', extraction: baseExtraction(courses) }], applicant: APPLICANT, roundKey: '1', policy: p })
+    const r2 = calculateGpaDocument({ extractions: [{ fileId: 'f', extraction: baseExtraction(courses) }], applicant: APPLICANT, roundKey: '2', policy: p })
+    expect(r1.issues.some(i => i.code === 'CURRENT_YEAR_MISSING')).toBe(false)
+    expect(r2.issues.some(i => i.code === 'CURRENT_YEAR_MISSING' && i.severity === 'blocking')).toBe(true)
+  })
+
+  it('computes weighted GPA across term types', () => {
+    // A(4) annual + B(3) semester => (4*1 + 3*0.5)/1.5 = 3.6667
+    const courses: DocumentExtraction['courses'] = [
+      { name: 'Math', schoolYear: '2025-26', term: 'annual', gradeRaw: 'A' },
+      { name: 'English', schoolYear: '2025-26', term: 'semester', termLabel: 'S1', gradeRaw: 'B' }
+    ]
+    const output = calculateGpaDocument({
+      extractions: [{ fileId: 'f', extraction: baseExtraction(courses) }],
+      applicant: APPLICANT,
+      policy: policy()
+    })
+    const core = output.results.find(r => r.scope === 'core')!
+    expect(core.value).toBeCloseTo((4 + 1.5) / 1.5, 4)
+  })
+})
+
+describe('canAutoAccept / partialAcceptanceMultiplier', () => {
+  it('auto-accepts only clean complete runs when enabled', () => {
+    const courses = [...fullCoverageCourses('2024-25'), ...fullCoverageCourses('2025-26')]
+    const output = calculateGpaDocument({ extractions: [{ fileId: 'f', extraction: baseExtraction(courses) }], applicant: APPLICANT, policy: policy() })
+    expect(canAutoAccept(output, policy({ autoAccept: true }))).toBe(true)
+    expect(canAutoAccept(output, policy({ autoAccept: false }))).toBe(false)
+  })
+
+  it('returns coverage-band multipliers for partial acceptance', () => {
+    const courses = fullCoverageCourses('2025-26') // 1.0 year
+    const output = calculateGpaDocument({ extractions: [{ fileId: 'f', extraction: baseExtraction(courses) }], applicant: APPLICANT, policy: policy() })
+    expect(partialAcceptanceMultiplier(output, policy())).toBe(0.6)
+  })
+})
+
+describe('normalizeCourseName', () => {
+  it('normalizes labels for mapping', () => {
+    const p = policy()
+    expect(normalizeCourseName('  MATH 7 ')).toBe('math 7')
+    expect(p.coreCourseMap[normalizeCourseName('  MATH 7 ')]).toBe('math')
+    expect(normalizeCourseName('English/Language Arts (ELA)')).toBe('english language arts ela')
+  })
+})
+
+describe('TERM_WEIGHTS', () => {
+  it('encodes the period weights', () => {
+    expect(TERM_WEIGHTS.annual).toBe(1)
+    expect(TERM_WEIGHTS.semester).toBe(0.5)
+    expect(TERM_WEIGHTS.quarter).toBe(0.25)
+  })
+})

@@ -106,6 +106,7 @@ const sourceItems: SelectItem[] = [
   { label: 'Partial GPA', value: 'partial' },
   { label: 'DPSCD / PowerSchool', value: 'dpscd' },
   { label: 'Opt-In', value: 'optIn' },
+  { label: 'Documents (files)', value: 'files' },
   { label: 'No resolved source', value: 'none' }
 ]
 const selectedStatus = ref('all')

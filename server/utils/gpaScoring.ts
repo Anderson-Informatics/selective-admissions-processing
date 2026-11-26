@@ -115,7 +115,7 @@ function quartersMultiplier(quarters: number | null | undefined, map: Record<str
 }
 
 export interface GpaMultiplierInput {
-  /** Source of the resolved cumulative GPA (recording | dpscd | optIn | partial | null). */
+  /** Source of the resolved cumulative GPA (recording | dpscd | optIn | files | partial | null). */
   resolvedSource?: string | null
   /** Whether a cumulative GPA value was actually resolved. */
   hasResolvedGpa: boolean
@@ -123,11 +123,14 @@ export interface GpaMultiplierInput {
   semesters?: unknown
   /** DPSCD "Quarters Available" count. */
   quartersAvailable?: number | null
+  /** Multiplier stamped on an accepted files result (1 for complete coverage). */
+  filesMultiplier?: number | null
 }
 
 export function deriveGpaMultiplier(input: GpaMultiplierInput, map: MultiplierMap = {}): number {
   if (input.resolvedSource === 'recording' && input.hasResolvedGpa) return 1
   if (input.resolvedSource === 'optIn' && input.hasResolvedGpa) return 1
+  if (input.resolvedSource === 'files' && input.hasResolvedGpa) return input.filesMultiplier ?? 1
   const quarters = input.quartersAvailable
   if (input.resolvedSource === 'dpscd' && typeof quarters === 'number' && quarters >= 6) return 1
 
@@ -155,6 +158,7 @@ export function deriveGpaMultiplier(input: GpaMultiplierInput, map: MultiplierMa
 //   2. The DPSCD record meets completion criteria: valid GPA, >= 6 quarters.
 //   3. The Opt-In record meets completion criteria: valid GPA and an explicit
 //      enrolledMinTerms = "yes".
+//   4. An accepted files GPA record marked complete (full coverage).
 // Eligibility is evaluated independently of which source wins GPA resolution,
 // so a complete external record earns the bonus even when a GPA Recording
 // review supplies the final GPA.
@@ -201,7 +205,12 @@ export function deriveGpaBonusEligible(input: GpaBonusEligibilityInput): boolean
   }
 
   const optIn = input.gpa?.optIn
-  return Boolean(optIn && validBonusGpa(optIn.cumulativeGpa) && optIn.enrolledMinTerms?.trim().toLowerCase() === 'yes')
+  if (optIn && validBonusGpa(optIn.cumulativeGpa) && optIn.enrolledMinTerms?.trim().toLowerCase() === 'yes') {
+    return true
+  }
+
+  const files = input.gpa?.files
+  return Boolean(files && validBonusGpa(files.cumulativeGpa) && files.complete === true)
 }
 
 // ---------------------------------------------------------------------------

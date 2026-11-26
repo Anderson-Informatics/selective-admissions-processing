@@ -288,7 +288,8 @@ export async function compileApplicationScores(input: CompileInputs): Promise<Co
           resolvedSource,
           hasResolvedGpa: gpaRecorded,
           semesters: partialReview?.mappedData?.Semesters,
-          quartersAvailable: gpaRecord?.dpscd?.quartersAvailable
+          quartersAvailable: gpaRecord?.dpscd?.quartersAvailable,
+          filesMultiplier: gpaRecord?.files?.multiplier
         }, config.multiplierMap)
       : 0
     const gpaBonusEligible = has('gpa') && deriveGpaBonusEligible({ reviews: submissionReviews, gpa: gpaRecord, stageNames: config.gpaBonusReviewStages })

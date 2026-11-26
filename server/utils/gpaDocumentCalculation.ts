@@ -1,0 +1,276 @@
+import type { DocumentExtraction } from './gpaDocumentExtraction'
+import type { GpaCourseRow, GpaDocumentIssue, GpaPrintedCandidate, GpaScopeResult } from '../models/GpaDocumentRun'
+import { normalizeCourseName, partialFilesMultiplier, type CoreArea, type GpaDocumentsPolicy } from './gpaDocumentPolicy'
+
+// ---------------------------------------------------------------------------
+// Deterministic GPA document math — pure functions, no I/O.
+// Extraction output is evidence; every grade conversion, classification,
+// coverage and GPA number is computed here and nowhere else.
+// ---------------------------------------------------------------------------
+
+export const TERM_WEIGHTS: Record<NonNullable<GpaCourseRow['term']>, number> = {
+  annual: 1,
+  semester: 0.5,
+  trimester: 1 / 3,
+  quarter: 0.25,
+  other: 0
+}
+
+export interface ApplicantIdentity {
+  firstName?: string
+  lastName?: string
+  fullName?: string
+}
+
+function normalizePersonName(value: unknown): string {
+  return String(value ?? '').trim().toLowerCase().replace(/[^a-z\s]/g, '').replace(/\s+/g, ' ')
+}
+
+/** Compares a document's student name to the applicant. 'ambiguous' never auto-accepts. */
+export function matchStudentName(documentName: string | undefined, applicant: ApplicantIdentity): 'match' | 'ambiguous' | 'mismatch' | 'missing' {
+  const doc = normalizePersonName(documentName)
+  if (!doc) return 'missing'
+  const full = normalizePersonName(applicant.fullName) || `${normalizePersonName(applicant.firstName)} ${normalizePersonName(applicant.lastName)}`.trim()
+  const first = normalizePersonName(applicant.firstName)
+  const last = normalizePersonName(applicant.lastName)
+  if (!full) return 'missing'
+  const docParts = doc.split(' ')
+  const applicantParts = full.split(' ')
+  const docFirst = docParts[0], docLast = docParts[docParts.length - 1]
+  const appFirst = applicantParts[0], appLast = applicantParts[applicantParts.length - 1]
+  const forward = docFirst === appFirst && docLast === appLast
+  const reversed = docFirst === appLast && docLast === appFirst
+  const explicit = `${last} ${first}`.trim()
+  const reversedExplicit = docParts.join(' ') === [last, first].filter(Boolean).join(' ') || doc === [last, first].filter(Boolean).join(' ')
+  if ((forward || reversed || reversedExplicit) && first && last) return 'match'
+  if (first && last && doc.includes(last) && doc.includes(first)) return 'match'
+  if (last && doc.includes(last)) return 'ambiguous'
+  if (explicit && doc === explicit) return 'match'
+  return 'mismatch'
+}
+
+const LETTER_RE = /^([a-f])\s*([+-]?)$/i
+
+function courseLetter(row: { gradeLetter?: string, gradeRaw?: string }): { letter?: string, issue?: string } {
+  const candidates = [row.gradeLetter, row.gradeRaw]
+  for (const candidate of candidates) {
+    const match = LETTER_RE.exec(String(candidate ?? '').trim())
+    if (match) {
+      if (match[2]) return { issue: 'scale' } // +/- scale requires review
+      return { letter: match[1]!.toLowerCase() }
+    }
+  }
+  const raw = String(row.gradeRaw ?? '').trim()
+  if (!raw) return { issue: 'missing' }
+  if (/^\d+(\.\d+)?%?$/.test(raw)) return { issue: 'percentage' }
+  return { issue: 'unrecognized' }
+}
+
+export interface CalculationInput {
+  extractions: { fileId: string, extraction: DocumentExtraction }[]
+  applicant: ApplicantIdentity
+  roundKey?: string
+  policy: GpaDocumentsPolicy
+}
+
+export interface CalculationOutput {
+  courses: GpaCourseRow[]
+  printedGpas: GpaPrintedCandidate[]
+  results: GpaScopeResult[]
+  issues: GpaDocumentIssue[]
+  identity: { studentName?: string, schoolName?: string, gradeLevel?: string, documentType?: string, legible?: boolean }
+  nameCheck: 'match' | 'ambiguous' | 'mismatch' | 'missing'
+}
+
+function issue(code: string, severity: GpaDocumentIssue['severity'], stage: string, message: string, opts: Partial<GpaDocumentIssue> = {}): GpaDocumentIssue {
+  return { code, severity, stage, message, scope: 'both', retryable: false, ...opts }
+}
+
+export function calculateGpaDocument(input: CalculationInput): CalculationOutput {
+  const issues: GpaDocumentIssue[] = []
+  const printedGpas: GpaPrintedCandidate[] = []
+  const courses: GpaCourseRow[] = []
+
+  // Identity + document-level checks
+  let studentName: string | undefined, schoolName: string | undefined, gradeLevel: string | undefined
+  const documentTypes = new Set<string>()
+  let anyIllegible = false
+  for (const { fileId, extraction } of input.extractions) {
+    studentName ||= extraction.studentName || undefined
+    schoolName ||= extraction.schoolName || undefined
+    gradeLevel ||= extraction.gradeLevel || undefined
+    documentTypes.add(extraction.documentType)
+    if (!extraction.legible) {
+      anyIllegible = true
+      issues.push(issue('DOCUMENT_ILLEGIBLE', 'blocking', 'extraction', `A document was reported illegible (file ${fileId})`, { fileId }))
+    }
+    if (extraction.documentType === 'progress_report') {
+      issues.push(issue('PROGRESS_REPORT', 'blocking', 'extraction', `Document is a progress report, which is not acceptable grade evidence (file ${fileId})`, { fileId }))
+    }
+    for (const g of extraction.printedGpas) {
+      printedGpas.push({ label: g.label, value: g.value, scale: g.scale ?? undefined, weighted: g.weighted ?? undefined, schoolYear: g.schoolYear ?? undefined, fileId, page: g.page ?? undefined })
+    }
+  }
+
+  const nameCheck = matchStudentName(studentName, input.applicant)
+  if (nameCheck === 'missing') issues.push(issue('NAME_MISSING', 'blocking', 'identity', 'No student name was visible on the documents'))
+  if (nameCheck === 'ambiguous') issues.push(issue('NAME_AMBIGUOUS', 'blocking', 'identity', `Document name "${studentName}" only partially matches the applicant`))
+  if (nameCheck === 'mismatch') issues.push(issue('NAME_MISMATCH', 'blocking', 'identity', `Document name "${studentName}" does not match the applicant`))
+  if (!schoolName) issues.push(issue('SCHOOL_NAME_MISSING', 'blocking', 'identity', 'No school name was visible on the documents'))
+  if (!gradeLevel) issues.push(issue('GRADE_LEVEL_MISSING', 'blocking', 'identity', 'No grade level was visible on the documents'))
+
+  // Course rows → typed rows with classification, letter, weight
+  for (const { fileId, extraction } of input.extractions) {
+    for (const row of extraction.courses) {
+      const normalizedName = normalizeCourseName(row.name)
+      const course: GpaCourseRow = {
+        name: row.name,
+        normalizedName,
+        schoolYear: row.schoolYear || undefined,
+        term: row.term || 'other',
+        termLabel: row.termLabel || undefined,
+        gradeLevel: row.gradeLevel ?? undefined,
+        gradeRaw: row.gradeRaw || undefined,
+        gradeLetter: row.gradeLetter || undefined,
+        credits: row.credits ?? undefined,
+        fileId,
+        page: row.page ?? undefined,
+        includeCore: false,
+        includeTotal: false
+      }
+      const mapped = input.policy.coreCourseMap[normalizedName]
+      if (mapped && mapped !== 'noncore') {
+        course.coreArea = mapped
+        course.classification = 'core'
+      } else if (mapped === 'noncore') {
+        course.classification = 'noncore'
+        course.excludeReason = 'Non-core subject'
+      } else {
+        course.classification = 'ambiguous'
+      }
+      const { letter, issue: letterIssue } = courseLetter(row)
+      if (letter) {
+        course.gradeLetter = letter.toUpperCase()
+        course.gradePoints = input.policy.gradePoints[letter]
+      } else {
+        const severity = letterIssue === 'scale' || letterIssue === 'percentage' ? 'warning' : 'blocking'
+        const code = letterIssue === 'percentage' ? 'GRADE_PERCENTAGE' : letterIssue === 'scale' ? 'GRADE_PLUS_MINUS' : 'GRADE_UNRECOGNIZED'
+        issues.push(issue(code, severity, 'grades', `Course "${row.name}" has a ${letterIssue} grade ("${row.gradeRaw ?? row.gradeLetter ?? ''}") requiring review`, { fileId, scope: 'both' }))
+        course.excludeReason ||= `Grade requires review (${letterIssue})`
+      }
+      const termWeight = TERM_WEIGHTS[course.term || 'other']
+      if (!termWeight) {
+        issues.push(issue('TERM_UNKNOWN', 'warning', 'coverage', `Course "${row.name}" has an unknown term type`, { fileId }))
+      }
+      course.weight = (typeof row.credits === 'number' && row.credits > 0 ? row.credits : 1) * termWeight
+      if (course.classification === 'core' && course.gradePoints != null) course.includeCore = true
+      if (course.classification !== 'ambiguous' && course.gradePoints != null) course.includeTotal = true
+      if (course.classification === 'ambiguous') {
+        issues.push(issue('COURSE_AMBIGUOUS', 'warning', 'classification', `Course "${row.name}" is not mapped to a core area or approved non-core subject`, { fileId, scope: 'core' }))
+        course.excludeReason = 'Unmapped course'
+      }
+      courses.push(course)
+    }
+  }
+
+  // Dedupe identical course+period rows; conflicting grades flag review.
+  const seen = new Map<string, GpaCourseRow>()
+  for (const course of courses) {
+    const key = `${course.normalizedName}|${course.schoolYear}|${course.term}|${course.termLabel}|${course.gradeLevel}`
+    const existing = seen.get(key)
+    if (!existing) {
+      seen.set(key, course)
+      continue
+    }
+    course.duplicate = true
+    course.includeCore = false
+    course.includeTotal = false
+    course.excludeReason = 'Duplicate course-period row'
+    if (existing.gradeLetter && course.gradeLetter && existing.gradeLetter !== course.gradeLetter) {
+      issues.push(issue('DUPLICATE_CONFLICT', 'blocking', 'dedupe', `Conflicting grades for "${course.name}" (${course.schoolYear} ${course.termLabel || course.term})`))
+    }
+  }
+
+  // Coverage: group core rows by period; a period counts when it includes the
+  // required number of distinct core areas; years = sum of period weights.
+  const periods = new Map<string, { weight: number, areas: Set<CoreArea>, schoolYear?: string }>()
+  for (const course of courses) {
+    if (!course.includeCore || course.duplicate || !course.coreArea) continue
+    const key = `${course.schoolYear || 'unknown'}|${course.term}|${course.termLabel || ''}`
+    const period = periods.get(key) || { weight: TERM_WEIGHTS[course.term || 'other'], areas: new Set<CoreArea>(), schoolYear: course.schoolYear }
+    period.areas.add(course.coreArea)
+    periods.set(key, period)
+  }
+  let coverageYears = 0
+  const coveredSchoolYears = new Set<string>()
+  const partialPeriods: string[] = []
+  for (const [key, period] of periods) {
+    if (period.areas.size >= input.policy.coreAreasRequiredPerPeriod) {
+      coverageYears += period.weight
+      if (period.schoolYear) coveredSchoolYears.add(period.schoolYear)
+    } else {
+      partialPeriods.push(key)
+    }
+  }
+  if (partialPeriods.length) {
+    issues.push(issue('PERIOD_INCOMPLETE_CORE', 'warning', 'coverage', `${partialPeriods.length} period(s) lack all ${input.policy.coreAreasRequiredPerPeriod} core areas: ${partialPeriods.slice(0, 4).join('; ')}`))
+  }
+  for (const year of input.policy.requiredSchoolYears) {
+    if (!coveredSchoolYears.has(year)) {
+      issues.push(issue('SCHOOL_YEAR_MISSING', 'blocking', 'coverage', `No complete core coverage found for required school year ${year}`))
+    }
+  }
+  if (input.policy.currentSchoolYear) {
+    const required = input.policy.currentYearRequiredRounds.includes(input.roundKey || '')
+    if (required && !coveredSchoolYears.has(input.policy.currentSchoolYear)) {
+      issues.push(issue('CURRENT_YEAR_MISSING', 'blocking', 'coverage', `Round ${input.roundKey} requires grades from ${input.policy.currentSchoolYear}`))
+    }
+  }
+  if (coverageYears < input.policy.requiredCoverageYears) {
+    issues.push(issue('COVERAGE_INSUFFICIENT', 'blocking', 'coverage', `Complete core coverage is ${coverageYears.toFixed(2)} years; ${input.policy.requiredCoverageYears} required`))
+  }
+
+  // GPA math per scope: sum(points * weight) / sum(weight)
+  const results: GpaScopeResult[] = []
+  for (const scope of ['core', 'total'] as const) {
+    const rows = courses.filter(c => (scope === 'core' ? c.includeCore : c.includeTotal) && !c.duplicate && c.gradePoints != null)
+    const numerator = rows.reduce((sum, c) => sum + (c.gradePoints! * (c.weight || 0)), 0)
+    const denominator = rows.reduce((sum, c) => sum + (c.weight || 0), 0)
+    const value = denominator > 0 ? numerator / denominator : null
+    const method = denominator > 0
+      ? ([...new Set(rows.map(r => r.term))].length === 1
+          ? (rows[0]?.term === 'semester' ? 'semester_course_grades' : rows[0]?.term === 'annual' ? 'full_course_calculation' : 'full_course_calculation')
+          : 'mixed_course_periods')
+      : undefined
+    results.push({ scope, method, value, numerator, denominator, coverageYears: scope === 'core' ? coverageYears : 0, complete: coverageYears >= input.policy.requiredCoverageYears })
+  }
+  if (results.every(r => r.denominator === 0)) {
+    issues.push(issue('NO_GRADES', 'blocking', 'grades', 'No usable letter grades were extracted from the documents'))
+  }
+  if (!printedGpas.length) {
+    issues.push(issue('NO_PRINTED_GPA', 'info', 'extraction', 'No printed cumulative GPA was found for comparison'))
+  }
+
+  return {
+    courses,
+    printedGpas,
+    results,
+    issues,
+    identity: { studentName, schoolName, gradeLevel, documentType: [...documentTypes].join(','), legible: !anyIllegible },
+    nameCheck
+  }
+}
+
+/** Whether a run can be auto-accepted under the policy. */
+export function canAutoAccept(output: CalculationOutput, policy: GpaDocumentsPolicy): boolean {
+  if (!policy.autoAccept) return false
+  const core = output.results.find(r => r.scope === 'core')
+  if (!core?.complete || core.value == null) return false
+  return !output.issues.some(i => i.severity === 'blocking' || i.severity === 'warning')
+}
+
+/** Multiplier applied when staff accepts a partial (incomplete-coverage) result. */
+export function partialAcceptanceMultiplier(output: CalculationOutput, policy: GpaDocumentsPolicy): number {
+  const core = output.results.find(r => r.scope === 'core')
+  return partialFilesMultiplier(core?.coverageYears ?? 0, policy)
+}

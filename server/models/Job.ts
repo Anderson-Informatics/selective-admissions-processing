@@ -1,6 +1,6 @@
 import mongoose, { Schema, type Types } from 'mongoose'
 
-export type JobType = 'metadata_sync' | 'submission_extraction' | 'submission_extraction_form' | 'form_response_mapping' | 'run_validation' | 'refresh_review_completion' | 'gpa_status_label_sync' | 'run_routing' | 'score_compilation' | 'hspt_upload_preview' | 'hspt_upload_commit' | 'catchment_lookup' | 'dpscd_gpa_import' | 'optin_gpa_preview' | 'optin_gpa_commit' | 'essay_begin_scoring' | 'essay_update_scoring' | 'essay_finish_scoring' | 'registration_sync' | 'exam_schedule_finalize' | 'editing_reminder_send'
+export type JobType = 'metadata_sync' | 'submission_extraction' | 'submission_extraction_form' | 'form_response_mapping' | 'run_validation' | 'refresh_review_completion' | 'gpa_status_label_sync' | 'run_routing' | 'score_compilation' | 'hspt_upload_preview' | 'hspt_upload_commit' | 'catchment_lookup' | 'dpscd_gpa_import' | 'optin_gpa_preview' | 'optin_gpa_commit' | 'essay_begin_scoring' | 'essay_update_scoring' | 'essay_finish_scoring' | 'registration_sync' | 'exam_schedule_finalize' | 'editing_reminder_send' | 'gpa_documents_process'
 
 export const ESSAY_JOB_TYPES: JobType[] = ['essay_begin_scoring', 'essay_update_scoring', 'essay_finish_scoring']
 export type JobStatus = 'pending' | 'waiting' | 'running' | 'completed' | 'failed'
@@ -46,6 +46,7 @@ export interface Job {
     routingInitialized?: boolean
     limit?: number
     excludeSubmissionIds?: string[]
+    submissionIds?: string[]
     batchSize?: number
     dryRun?: boolean
     force?: boolean

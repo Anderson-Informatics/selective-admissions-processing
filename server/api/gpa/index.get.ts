@@ -5,7 +5,7 @@ import { SubmissionModel } from '~~/server/models/Submission'
 import { canonicalGpaStatus } from '~~/server/utils/routingEvaluator'
 
 const GPA_STATUSES = new Set(['Complete', 'Partial', 'DPSCD Partial', 'Opt-In Partial', 'Incomplete'])
-const GPA_SOURCES = new Set(['recording', 'dpscd', 'optIn', 'partial', 'none'])
+const GPA_SOURCES = new Set(['recording', 'dpscd', 'optIn', 'files', 'partial', 'none'])
 const sortFields = new Set([
   'submissionIdInt', 'student', 'gpaStatus', 'resolvedCumulativeGpa',
   'resolvedSource', 'enrollmentConsidered', 'currentStageName', 'status',
@@ -88,6 +88,7 @@ export default defineEventHandler(async (event) => {
           { case: { $eq: ['$resolvedSource', 'partial'] }, then: { $ifNull: ['$partialReview.mappedData.Semesters', '—'] } },
           { case: { $eq: ['$resolvedSource', 'dpscd'] }, then: { $ifNull: ['$gpa.dpscd.quartersAvailable', null] } },
           { case: { $eq: ['$resolvedSource', 'optIn'] }, then: { $ifNull: ['$gpa.optIn.termsEnrolled', null] } },
+          { case: { $eq: ['$resolvedSource', 'files'] }, then: 'Files' },
           { case: { $eq: ['$gpaStatus', 'DPSCD Partial'] }, then: { $ifNull: ['$gpa.dpscd.quartersAvailable', null] } },
           { case: { $eq: ['$gpaStatus', 'Opt-In Partial'] }, then: { $ifNull: ['$gpa.optIn.termsEnrolled', null] } }
         ],

@@ -34,6 +34,12 @@ export interface RoutingGpaRecord {
     enrolledMinTermsFlag?: boolean
     cumulativeGpa?: number
   }
+  files?: {
+    runId?: string
+    cumulativeGpa?: number
+    multiplier?: number
+    complete?: boolean
+  }
 }
 
 export interface RoutingSubmission {
@@ -173,7 +179,7 @@ function getStageReviews(context: RoutingContext, condition: ConditionValue): Ro
 export interface ResolvedGpa {
   status: string
   cumulativeGpa: number | null
-  source: 'recording' | 'dpscd' | 'optIn' | 'partial' | null
+  source: 'recording' | 'dpscd' | 'optIn' | 'files' | 'partial' | null
 }
 
 export const LEGACY_OPT_IN_PARTIAL_STATUS = 'OOD Partial'
@@ -219,6 +225,14 @@ export function resolveGpa(context: RoutingContext): ResolvedGpa {
   // Only an explicit "no" blocks an otherwise valid Opt-In GPA.
   if (optInGpa != null && attendance !== 'no' && !context.gpa?.dpscd?.selectionIssue && !(typeof quarters === 'number' && quarters < 6)) {
     return { status: 'Complete', cumulativeGpa: optInGpa, source: 'optIn' }
+  }
+
+  // Accepted document-derived GPA: presence of files.runId means the result
+  // passed staff acceptance (or policy auto-acceptance). Partial-coverage
+  // acceptances resolve as Partial like a partial review GPA.
+  const filesGpa = validGpa(context.gpa?.files?.cumulativeGpa)
+  if (filesGpa != null && context.gpa?.files?.runId) {
+    return { status: context.gpa.files.complete === false ? 'Partial' : 'Complete', cumulativeGpa: filesGpa, source: 'files' }
   }
 
   const partial = latestCompleted(context.reviews.filter(review =>
