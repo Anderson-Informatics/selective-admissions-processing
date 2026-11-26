@@ -331,4 +331,58 @@ describe('extraction-noise resilience', () => {
     expect(output.issues.filter(i => i.code === 'SCHOOL_YEAR_MISSING').length).toBe(1)
     expect(output.issues.some(i => i.code === 'SCHOOL_YEAR_MISSING' && i.message.includes('2024-25'))).toBe(false)
   })
+
+  it('averages subject sub-scores into one term grade instead of overweighting them', () => {
+    // ELA has 4 sub-rows (B,B,A,A → 3.5); Science/Math/Social each one row (A=4).
+    // Flat counting would give ELA 4x weight; rollup gives each subject equal weight.
+    const courses: DocumentExtraction['courses'] = []
+    for (const [name, g] of [['Reading', 'B'], ['Writing', 'B'], ['Language', 'A'], ['Speaking & Listening', 'A']] as const) {
+      courses.push({ name, subject: 'ELA', schoolYear: '2025-26', term: 'quarter', termLabel: 'Q1', gradeRaw: g })
+    }
+    courses.push({ name: 'Mathematics', schoolYear: '2025-26', term: 'quarter', termLabel: 'Q1', gradeRaw: 'A' })
+    courses.push({ name: 'Science', schoolYear: '2025-26', term: 'quarter', termLabel: 'Q1', gradeRaw: 'A' })
+    courses.push({ name: 'Social Studies', schoolYear: '2025-26', term: 'quarter', termLabel: 'Q1', gradeRaw: 'A' })
+    const output = calculateGpaDocument({
+      extractions: [{ fileId: 'f', extraction: baseExtraction(courses) }],
+      applicant: APPLICANT,
+      policy: policy()
+    })
+    const subs = output.courses.filter(c => c.subscoreOf)
+    expect(subs.length).toBe(4)
+    const synthetic = output.courses.find(c => c.synthesized)!
+    expect(synthetic.gradePoints).toBeCloseTo(3.5)
+    const core = output.results.find(r => r.scope === 'core')!
+    // 4 subjects × 0.25 weight; ELA at 3.5, others at 4 → (3.5+4+4+4)/4 = 3.875
+    expect(core.value).toBeCloseTo(3.875)
+  })
+
+  it('prefers a printed overall subject grade over its sub-scores', () => {
+    const courses: DocumentExtraction['courses'] = [
+      { name: 'ELA', schoolYear: '2025-26', term: 'quarter', termLabel: 'Q1', gradeRaw: 'B' },
+      { name: 'Reading', subject: 'ELA', schoolYear: '2025-26', term: 'quarter', termLabel: 'Q1', gradeRaw: 'A' },
+      { name: 'Writing', subject: 'ELA', schoolYear: '2025-26', term: 'quarter', termLabel: 'Q1', gradeRaw: 'A' }
+    ]
+    const output = calculateGpaDocument({
+      extractions: [{ fileId: 'f', extraction: baseExtraction(courses) }],
+      applicant: APPLICANT,
+      policy: policy()
+    })
+    const overall = output.courses.find(c => c.name === 'ELA')!
+    expect(overall.includeCore).toBe(true)
+    expect(output.courses.filter(c => c.subscoreOf).length).toBe(2)
+    expect(output.courses.some(c => c.synthesized)).toBe(false)
+  })
+
+  it('counts every row separately when sub-score rollup is off', () => {
+    const courses: DocumentExtraction['courses'] = [
+      { name: 'Reading', subject: 'ELA', schoolYear: '2025-26', term: 'quarter', termLabel: 'Q1', gradeRaw: 'A' },
+      { name: 'Writing', subject: 'ELA', schoolYear: '2025-26', term: 'quarter', termLabel: 'Q1', gradeRaw: 'B' }
+    ]
+    const output = calculateGpaDocument({
+      extractions: [{ fileId: 'f', extraction: baseExtraction(courses) }],
+      applicant: APPLICANT,
+      policy: policy({ rollupSubscores: false })
+    })
+    expect(output.courses.every(c => !c.subscoreOf && !c.synthesized)).toBe(true)
+  })
 })

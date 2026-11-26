@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { SelectItem, TableColumn } from '@nuxt/ui'
 import type { DecisionConfig } from '../../../server/utils/decisionConfig'
+import { DEFAULT_CORE_COURSE_MAP } from '../../../server/utils/gpaDocumentPolicy'
 import RoutingConfigEditor from '../../components/routing/RoutingConfigEditor.vue'
 import ReferenceSelect from '../../components/routing/ReferenceSelect.vue'
 import { copyRoutingConfig, unmappedCopiedReviewFields, type CopyScope, type RoutingConfig } from '../../components/routing/copyRoutingConfig'
@@ -31,7 +32,9 @@ interface GpaDocumentsConfig {
   requiredCoverageYears: number
   plusMinusEnabled: boolean
   aPlusAs43: boolean
+  rollupSubscores: boolean
   autoAccept: boolean
+  coreCourseMap: Record<string, string>
 }
 interface ScoringConfig {
   enabled: boolean
@@ -97,7 +100,9 @@ const emptyScoring = (): ScoringConfig => ({
     requiredCoverageYears: 1.5,
     plusMinusEnabled: false,
     aPlusAs43: true,
-    autoAccept: false
+    rollupSubscores: true,
+    autoAccept: false,
+    coreCourseMap: {}
   }
 })
 const decisionScoring = ref<DecisionConfig | null>(null)
@@ -163,6 +168,7 @@ watchEffect(() => {
   scoring.marygroveBonuses = { ...emptyScoring().marygroveBonuses, ...(application.value.scoring?.marygroveBonuses || {}) }
   scoring.gpaStatusLabels = { ...(application.value.scoring?.gpaStatusLabels || {}) }
   scoring.gpaDocuments = { ...emptyScoring().gpaDocuments, ...(application.value.scoring?.gpaDocuments || {}) }
+  gpaCourseMapRows.value = Object.entries(scoring.gpaDocuments.coreCourseMap || {}).map(([name, area]) => ({ name, area }))
   state.scoring = scoring
   state.placementPathway = application.value.placementPathway ?? 'none'
   decisionScoring.value = application.value.decisionScoring ? structuredClone(toRaw(application.value.decisionScoring)) : null
@@ -426,6 +432,31 @@ watch(() => application.value?.initialFormId, async (formId) => {
 }, { immediate: true })
 
 const gpaDocsRoundItems = computed<SelectItem[]>(() => state.rounds.map(round => ({ label: round.name || round.key, value: round.key })))
+
+const GPA_COURSE_AREA_ITEMS: SelectItem[] = [
+  { label: 'ELA', value: 'ela' },
+  { label: 'Math', value: 'math' },
+  { label: 'Science', value: 'science' },
+  { label: 'Social studies', value: 'social' },
+  { label: 'Non-core', value: 'noncore' }
+]
+const GPA_AREA_LABELS: Record<string, string> = { ela: 'ELA', math: 'Math', science: 'Science', social: 'Social studies', noncore: 'Non-core' }
+const gpaCourseMapRows = ref<{ name: string, area: string }[]>([])
+watch(gpaCourseMapRows, (rows) => {
+  const map: Record<string, string> = {}
+  for (const row of rows) {
+    const key = row.name.trim().toLowerCase().replace(/\s+/g, ' ')
+    if (key) map[key] = row.area
+  }
+  state.scoring.gpaDocuments.coreCourseMap = map
+}, { deep: true })
+const gpaCourseMapDefaults = computed(() => {
+  const groups: Record<string, string[]> = {}
+  for (const [name, area] of Object.entries(DEFAULT_CORE_COURSE_MAP)) {
+    (groups[area] ||= []).push(name)
+  }
+  return Object.entries(groups).map(([area, names]) => ({ area, names: names.sort() }))
+})
 
 function internalMapping(formFieldId: string): InternalFieldMapping {
   const mapping = state.scoring.internalForm.fields[formFieldId] as InternalFieldMapping | undefined
@@ -890,6 +921,17 @@ async function applyTemplate() {
                   />
                 </div>
               </UFormField>
+              <UFormField
+                label="Sub-scores"
+                help="Standards-based cards list sub-category grades under each subject (e.g. Reading/Writing under ELA). When on, sub-rows average into one subject grade per term; when off each row counts as its own course."
+              >
+                <div class="pt-1">
+                  <UCheckbox
+                    v-model="state.scoring.gpaDocuments.rollupSubscores"
+                    label="Average sub-scores into one subject grade per term"
+                  />
+                </div>
+              </UFormField>
             </div>
             <details class="rounded border p-3 space-y-3">
               <summary class="text-sm font-medium cursor-pointer">
@@ -922,6 +964,64 @@ async function applyTemplate() {
                 label="Auto-accept fully-validated complete results without staff review"
                 help="Only clean, unflagged extractions meeting every policy check auto-accept. Leave off for pilot phases."
               />
+              <div class="border-t pt-3 space-y-2">
+                <div>
+                  <div class="text-sm font-medium">
+                    Core course mappings
+                  </div>
+                  <p class="text-xs text-muted">
+                    Additions and overrides merged over the built-in map. Matching is containment-based (ELA 7 matches 'ela'); names not mapped to a core area or non-core flag for review.
+                  </p>
+                </div>
+                <div
+                  v-for="(row, i) in gpaCourseMapRows"
+                  :key="i"
+                  class="flex items-center gap-2"
+                >
+                  <UInput
+                    v-model="row.name"
+                    placeholder="Course name (e.g. world studies)"
+                    class="flex-1"
+                  />
+                  <USelect
+                    v-model="row.area"
+                    :items="GPA_COURSE_AREA_ITEMS"
+                    value-key="value"
+                    class="w-40"
+                  />
+                  <UButton
+                    icon="i-lucide-x"
+                    color="neutral"
+                    variant="ghost"
+                    @click="gpaCourseMapRows.splice(i, 1)"
+                  />
+                </div>
+                <UButton
+                  label="Add mapping"
+                  icon="i-lucide-plus"
+                  size="xs"
+                  color="neutral"
+                  variant="outline"
+                  @click="gpaCourseMapRows.push({ name: '', area: 'noncore' })"
+                />
+                <details class="text-sm">
+                  <summary class="cursor-pointer text-muted">
+                    Built-in defaults ({{ Object.keys(DEFAULT_CORE_COURSE_MAP).length }} names)
+                  </summary>
+                  <div
+                    v-for="group in gpaCourseMapDefaults"
+                    :key="group.area"
+                    class="pt-2"
+                  >
+                    <div class="text-xs font-medium">
+                      {{ GPA_AREA_LABELS[group.area] || group.area }}
+                    </div>
+                    <p class="text-xs text-muted">
+                      {{ group.names.join(', ') }}
+                    </p>
+                  </div>
+                </details>
+              </div>
             </details>
           </div>
           <div class="border-t pt-4 space-y-3">

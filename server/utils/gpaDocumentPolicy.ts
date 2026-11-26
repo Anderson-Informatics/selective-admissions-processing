@@ -36,6 +36,8 @@ export interface GpaDocumentsPolicy {
   plusMinusEnabled: boolean
   /** When +/- grades count, whether A+ is worth 4.3 or capped at 4.0. */
   aPlusAs43: boolean
+  /** Average sub-category rows into one subject term grade per period. */
+  rollupSubscores: boolean
   /** Coverage-years band → multiplier for staff-accepted partial results (e.g. {'1':0.6,'0.5':0.4}). */
   partialMultiplierMap: Record<string, number>
   /** Allow fully-clean complete results to auto-accept without staff review. */
@@ -239,6 +241,7 @@ export function normalizeGpaDocumentsPolicy(raw: unknown): GpaDocumentsPolicy {
     gradeLevelDenyStems: [...DEFAULT_GRADE_LEVEL_DENY_STEMS, ...strings(config.gradeLevelDenyStems)],
     plusMinusEnabled: config.plusMinusEnabled === true,
     aPlusAs43: config.aPlusAs43 !== false,
+    rollupSubscores: config.rollupSubscores !== false,
     partialMultiplierMap: { ...DEFAULT_PARTIAL_MULTIPLIER_MAP, ...Object.fromEntries(Object.entries(partialMultiplierMap).map(([k, v]) => [k, Number(v)])) },
     autoAccept: config.autoAccept === true,
     maxFileBytes: num(limits.maxFileBytes, DEFAULT_LIMITS.maxFileBytes),

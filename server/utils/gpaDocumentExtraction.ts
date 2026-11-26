@@ -14,6 +14,7 @@ const undef = <T>(v: T | null | undefined) => v ?? undefined
 
 export const extractedCourseSchema = z.object({
   name: z.string().min(1),
+  subject: z.string().nullish().transform(undef),
   schoolYear: z.string().nullish().transform(undef),
   term: z.enum(['annual', 'semester', 'trimester', 'quarter', 'other']).nullish().transform(undef),
   termLabel: z.string().nullish().transform(undef),
@@ -82,9 +83,10 @@ const JSON_SCHEMA = {
         items: {
           type: 'object',
           additionalProperties: false,
-          required: ['name', 'schoolYear', 'term', 'termLabel', 'gradeLevel', 'gradeRaw', 'gradeLetter', 'credits', 'page'],
+          required: ['name', 'subject', 'schoolYear', 'term', 'termLabel', 'gradeLevel', 'gradeRaw', 'gradeLetter', 'credits', 'page'],
           properties: {
             name: { type: 'string' },
+            subject: { type: ['string', 'null'] },
             schoolYear: { type: ['string', 'null'] },
             term: { type: ['string', 'null'], enum: ['annual', 'semester', 'trimester', 'quarter', 'other', null] },
             termLabel: { type: ['string', 'null'] },
@@ -114,6 +116,9 @@ const PROMPT = [
   '  trimester, quarter, other), term label (e.g. "Q2", "Fall"), grade level of the student for that',
   '  row, the grade exactly as printed (gradeRaw), the letter grade if shown (gradeLetter), credits',
   '  if printed, and the page number the row appears on.',
+  '- subject: when a row is a sub-category under a printed subject heading (e.g. "Reading" under',
+  '  "ELA", "Number Sense" under "Mathematics"), report that heading exactly as printed, repeated',
+  '  on every sub-row. Use null for standalone courses.',
   'Do not include conduct, attendance, or comment rows unless they carry an academic grade.',
   'If a value is not visible use null. Do not guess or reconstruct missing grades.'
 ].join('\n')

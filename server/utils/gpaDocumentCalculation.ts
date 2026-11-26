@@ -126,6 +126,7 @@ export function calculateGpaDocument(input: CalculationInput): CalculationOutput
       const course: GpaCourseRow = {
         name: row.name,
         normalizedName,
+        subject: row.subject || undefined,
         schoolYear: normalizeSchoolYear(row.schoolYear),
         term: (row.term && row.term !== 'other' ? row.term : inferTermFromLabel(row.termLabel)) || row.term || 'other',
         termLabel: row.termLabel || undefined,
@@ -188,6 +189,86 @@ export function calculateGpaDocument(input: CalculationInput): CalculationOutput
     course.excludeReason = 'Duplicate course-period row'
     if (existing.gradeLetter && course.gradeLetter && existing.gradeLetter !== course.gradeLetter) {
       issues.push(issue('DUPLICATE_CONFLICT', 'blocking', 'dedupe', `Conflicting grades for "${course.name}" (${course.schoolYear} ${course.termLabel || course.term})`))
+    }
+  }
+
+  // Sub-score rollup: when a subject has several graded sub-category rows in
+  // one period (ELA → Reading/Writing/Language), they average into a single
+  // subject term grade rather than each counting as a separate course. A row
+  // matching the subject name itself (a printed overall grade) wins; otherwise
+  // a synthetic aggregate row is created.
+  if (input.policy.rollupSubscores) {
+    const groups = new Map<string, GpaCourseRow[]>()
+    for (const course of courses) {
+      if (course.duplicate || course.gradePoints == null) continue
+      const subjectKey = course.subject ? normalizeCourseName(course.subject) : (course.coreArea || course.normalizedName)
+      const key = [course.schoolYear, course.term, course.termLabel, course.gradeLevel, subjectKey].join('|')
+      const group = groups.get(key) || []
+      group.push(course)
+      groups.set(key, group)
+    }
+    for (const members of groups.values()) {
+      const distinctNames = new Set(members.map(m => m.normalizedName))
+      if (distinctNames.size < 2) continue
+      const first = members[0]!
+      const subjectName = members.find(m => m.subject)?.subject
+      const subjectNorm = subjectName ? normalizeCourseName(subjectName) : undefined
+      const overall = subjectNorm ? members.find(m => m.normalizedName === subjectNorm) : undefined
+      const label = `${subjectName || first.coreArea || 'subject'} ${first.termLabel || first.term || ''}`.trim()
+      if (overall) {
+        for (const member of members) {
+          if (member === overall) continue
+          member.includeCore = false
+          member.includeTotal = false
+          member.subscoreOf = label
+          member.excludeReason = `Sub-score averaged into ${label}`
+        }
+        continue
+      }
+      const average = members.reduce((sum, m) => sum + (m.gradePoints || 0), 0) / members.length
+      for (const member of members) {
+        member.includeCore = false
+        member.includeTotal = false
+        member.subscoreOf = label
+        member.excludeReason = `Sub-score averaged into ${label}`
+      }
+      const memberAreas = new Set(members.map(m => m.coreArea).filter((a): a is CoreArea => !!a))
+      const subjectArea = subjectNorm ? classifyCourseName(subjectNorm, input.policy.coreCourseMap) : 'ambiguous'
+      const synthetic: GpaCourseRow = {
+        name: subjectName || `Combined ${first.coreArea || 'subject'} grade`,
+        normalizedName: subjectNorm || first.normalizedName,
+        subject: subjectName,
+        schoolYear: first.schoolYear,
+        term: first.term,
+        termLabel: first.termLabel,
+        gradeLevel: first.gradeLevel,
+        gradePoints: average,
+        weight: TERM_WEIGHTS[first.term || 'other'],
+        includeCore: false,
+        includeTotal: false,
+        synthesized: true,
+        fileId: first.fileId,
+        page: first.page
+      }
+      if (memberAreas.size === 1) {
+        synthetic.coreArea = [...memberAreas][0]
+        synthetic.classification = 'core'
+        synthetic.includeCore = true
+        synthetic.includeTotal = true
+      } else if (subjectArea && subjectArea !== 'ambiguous' && subjectArea !== 'noncore') {
+        synthetic.coreArea = subjectArea
+        synthetic.classification = 'core'
+        synthetic.includeCore = true
+        synthetic.includeTotal = true
+      } else if (subjectArea === 'noncore') {
+        synthetic.classification = 'noncore'
+        synthetic.includeTotal = true
+      } else {
+        synthetic.classification = 'ambiguous'
+        synthetic.excludeReason = 'Unmapped subject'
+        issues.push(issue('COURSE_AMBIGUOUS', 'warning', 'classification', `Sub-score subject "${subjectName || first.name}" is not mapped to a core area or approved non-core subject`, { scope: 'core' }))
+      }
+      courses.push(synthetic)
     }
   }
 

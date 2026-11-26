@@ -41,6 +41,12 @@ export interface GpaCourseRow {
   includeTotal: boolean
   excludeReason?: string
   duplicate?: boolean
+  /** Printed subject heading the row sits under (e.g. 'ELA' for a 'Reading' sub-row). */
+  subject?: string
+  /** Set on sub-score rows that rolled up into a subject term grade. */
+  subscoreOf?: string
+  /** True on synthetic rows representing a rolled-up subject term grade. */
+  synthesized?: boolean
   fileId?: string
   page?: number
   corrected?: boolean
@@ -132,6 +138,9 @@ const courseSchema = new Schema<GpaCourseRow>({
   includeTotal: Boolean,
   excludeReason: String,
   duplicate: Boolean,
+  subject: String,
+  subscoreOf: String,
+  synthesized: Boolean,
   fileId: String,
   page: Number,
   corrected: Boolean
