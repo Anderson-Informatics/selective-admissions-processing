@@ -150,6 +150,31 @@ function formatRoundDate(value?: string): string {
   return new Date(value).toISOString().split('T')[0] || ''
 }
 
+const GPA_COURSE_AREA_ITEMS: SelectItem[] = [
+  { label: 'ELA', value: 'ela' },
+  { label: 'Math', value: 'math' },
+  { label: 'Science', value: 'science' },
+  { label: 'Social studies', value: 'social' },
+  { label: 'Non-core', value: 'noncore' }
+]
+const GPA_AREA_LABELS: Record<string, string> = { ela: 'ELA', math: 'Math', science: 'Science', social: 'Social studies', noncore: 'Non-core' }
+const gpaCourseMapRows = ref<{ name: string, area: string }[]>([])
+watch(gpaCourseMapRows, (rows) => {
+  const map: Record<string, string> = {}
+  for (const row of rows) {
+    const key = row.name.trim().toLowerCase().replace(/\s+/g, ' ')
+    if (key) map[key] = row.area
+  }
+  state.scoring.gpaDocuments.coreCourseMap = map
+}, { deep: true })
+const gpaCourseMapDefaults = computed(() => {
+  const groups: Record<string, string[]> = {}
+  for (const [name, area] of Object.entries(DEFAULT_CORE_COURSE_MAP)) {
+    (groups[area] ||= []).push(name)
+  }
+  return Object.entries(groups).map(([area, names]) => ({ area, names: names.sort() }))
+})
+
 watchEffect(() => {
   if (!application.value || state.stages.length) return
   state.name = application.value.name
@@ -432,31 +457,6 @@ watch(() => application.value?.initialFormId, async (formId) => {
 }, { immediate: true })
 
 const gpaDocsRoundItems = computed<SelectItem[]>(() => state.rounds.map(round => ({ label: round.name || round.key, value: round.key })))
-
-const GPA_COURSE_AREA_ITEMS: SelectItem[] = [
-  { label: 'ELA', value: 'ela' },
-  { label: 'Math', value: 'math' },
-  { label: 'Science', value: 'science' },
-  { label: 'Social studies', value: 'social' },
-  { label: 'Non-core', value: 'noncore' }
-]
-const GPA_AREA_LABELS: Record<string, string> = { ela: 'ELA', math: 'Math', science: 'Science', social: 'Social studies', noncore: 'Non-core' }
-const gpaCourseMapRows = ref<{ name: string, area: string }[]>([])
-watch(gpaCourseMapRows, (rows) => {
-  const map: Record<string, string> = {}
-  for (const row of rows) {
-    const key = row.name.trim().toLowerCase().replace(/\s+/g, ' ')
-    if (key) map[key] = row.area
-  }
-  state.scoring.gpaDocuments.coreCourseMap = map
-}, { deep: true })
-const gpaCourseMapDefaults = computed(() => {
-  const groups: Record<string, string[]> = {}
-  for (const [name, area] of Object.entries(DEFAULT_CORE_COURSE_MAP)) {
-    (groups[area] ||= []).push(name)
-  }
-  return Object.entries(groups).map(([area, names]) => ({ area, names: names.sort() }))
-})
 
 function internalMapping(formFieldId: string): InternalFieldMapping {
   const mapping = state.scoring.internalForm.fields[formFieldId] as InternalFieldMapping | undefined
