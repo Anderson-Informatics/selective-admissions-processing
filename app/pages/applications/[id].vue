@@ -29,6 +29,8 @@ interface GpaDocumentsConfig {
   includeLabelPattern: string
   excludeLabelPattern: string
   requiredCoverageYears: number
+  plusMinusEnabled: boolean
+  aPlusAs43: boolean
   autoAccept: boolean
 }
 interface ScoringConfig {
@@ -93,6 +95,8 @@ const emptyScoring = (): ScoringConfig => ({
     includeLabelPattern: '',
     excludeLabelPattern: '',
     requiredCoverageYears: 1.5,
+    plusMinusEnabled: false,
+    aPlusAs43: true,
     autoAccept: false
   }
 })
@@ -869,6 +873,22 @@ async function applyTemplate() {
                   max="4"
                   class="w-full"
                 />
+              </UFormField>
+              <UFormField
+                label="Grade scale"
+                help="When on, A- = 3.7, B+ = 3.3, etc. When off, +/- grades flag for review."
+              >
+                <div class="space-y-2 pt-1">
+                  <UCheckbox
+                    v-model="state.scoring.gpaDocuments.plusMinusEnabled"
+                    label="Calculate +/- grades"
+                  />
+                  <UCheckbox
+                    v-model="state.scoring.gpaDocuments.aPlusAs43"
+                    :disabled="!state.scoring.gpaDocuments.plusMinusEnabled"
+                    label="Count A+ as 4.3 (off caps A+ at 4.0)"
+                  />
+                </div>
               </UFormField>
             </div>
             <details class="rounded border p-3 space-y-3">

@@ -1,6 +1,6 @@
 import type { DocumentExtraction } from './gpaDocumentExtraction'
 import type { GpaCourseRow, GpaDocumentIssue, GpaPrintedCandidate, GpaScopeResult } from '../models/GpaDocumentRun'
-import { classifyCourseName, inferGradeLevelFromName, inferTermFromLabel, normalizeCourseName, normalizeSchoolYear, partialFilesMultiplier, type CoreArea, type GpaDocumentsPolicy } from './gpaDocumentPolicy'
+import { classifyCourseName, gradePointsFor, inferGradeLevelFromName, inferTermFromLabel, normalizeCourseName, normalizeSchoolYear, partialFilesMultiplier, type CoreArea, type GpaDocumentsPolicy } from './gpaDocumentPolicy'
 
 // ---------------------------------------------------------------------------
 // Deterministic GPA document math — pure functions, no I/O.
@@ -51,13 +51,13 @@ export function matchStudentName(documentName: string | undefined, applicant: Ap
 
 const LETTER_RE = /^([a-f])\s*([+-]?)$/i
 
-function courseLetter(row: { gradeLetter?: string, gradeRaw?: string }): { letter?: string, issue?: string } {
+function courseLetter(row: { gradeLetter?: string, gradeRaw?: string }, policy: GpaDocumentsPolicy): { letter?: string, modifier?: string, issue?: string } {
   const candidates = [row.gradeLetter, row.gradeRaw]
   for (const candidate of candidates) {
     const match = LETTER_RE.exec(String(candidate ?? '').trim())
     if (match) {
-      if (match[2]) return { issue: 'scale' } // +/- scale requires review
-      return { letter: match[1]!.toLowerCase() }
+      if (match[2] && !policy.plusMinusEnabled) return { issue: 'scale' } // +/- scale requires review unless enabled
+      return { letter: match[1]!.toLowerCase(), modifier: match[2] || undefined }
     }
   }
   const raw = String(row.gradeRaw ?? '').trim()
@@ -148,10 +148,10 @@ export function calculateGpaDocument(input: CalculationInput): CalculationOutput
         course.coreArea = mapped
         course.classification = 'core'
       }
-      const { letter, issue: letterIssue } = courseLetter(row)
+      const { letter, modifier, issue: letterIssue } = courseLetter(row, input.policy)
       if (letter) {
-        course.gradeLetter = letter.toUpperCase()
-        course.gradePoints = input.policy.gradePoints[letter]
+        course.gradeLetter = `${letter.toUpperCase()}${modifier || ''}`
+        course.gradePoints = gradePointsFor(letter, modifier, input.policy)
       } else {
         const severity = letterIssue === 'scale' || letterIssue === 'percentage' ? 'warning' : 'blocking'
         const code = letterIssue === 'percentage' ? 'GRADE_PERCENTAGE' : letterIssue === 'scale' ? 'GRADE_PLUS_MINUS' : 'GRADE_UNRECOGNIZED'

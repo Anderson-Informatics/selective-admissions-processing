@@ -32,6 +32,10 @@ export interface GpaDocumentsPolicy {
   gradeLevelStems: string[]
   /** Leveled-course subjects whose digits are course sequence, not grade (Algebra 1). */
   gradeLevelDenyStems: string[]
+  /** Convert +/- grades (A- = 3.7, B+ = 3.3) instead of flagging them for review. */
+  plusMinusEnabled: boolean
+  /** When +/- grades count, whether A+ is worth 4.3 or capped at 4.0. */
+  aPlusAs43: boolean
   /** Coverage-years band → multiplier for staff-accepted partial results (e.g. {'1':0.6,'0.5':0.4}). */
   partialMultiplierMap: Record<string, number>
   /** Allow fully-clean complete results to auto-accept without staff review. */
@@ -67,6 +71,12 @@ export const DEFAULT_CORE_COURSE_MAP: Record<string, CoreArea | 'noncore'> = {
   'us history': 'social', 'u.s. history': 'social', 'american history': 'social',
   'world history': 'social', 'geography': 'social', 'civics': 'social',
   'advanced social studies': 'social',
+  'world studies': 'social', 'global studies': 'social', 'world cultures': 'social',
+  'european studies': 'social', 'european history': 'social', 'american studies': 'social',
+  'michigan studies': 'social', 'eastern hemisphere': 'social', 'western hemisphere': 'social',
+  'world geography': 'social', 'economics': 'social', 'government': 'social',
+  'political science': 'social', 'current events': 'social', 'ancient history': 'social',
+  'modern history': 'social', 'african american history': 'social', 'psychology': 'social',
   // Explicit noncore defaults (kept so common rows don't churn review)
   'physical education': 'noncore', 'pe': 'noncore', 'gym': 'noncore', 'health': 'noncore',
   'art': 'noncore', 'music': 'noncore', 'band': 'noncore', 'choir': 'noncore', 'orchestra': 'noncore',
@@ -227,6 +237,8 @@ export function normalizeGpaDocumentsPolicy(raw: unknown): GpaDocumentsPolicy {
     gradePoints: { ...DEFAULT_GRADE_POINTS, ...Object.fromEntries(Object.entries(gradePoints).map(([k, v]) => [k.trim().toLowerCase(), Number(v)])) },
     gradeLevelStems: [...DEFAULT_GRADE_LEVEL_STEMS, ...strings(config.gradeLevelStems)],
     gradeLevelDenyStems: [...DEFAULT_GRADE_LEVEL_DENY_STEMS, ...strings(config.gradeLevelDenyStems)],
+    plusMinusEnabled: config.plusMinusEnabled === true,
+    aPlusAs43: config.aPlusAs43 !== false,
     partialMultiplierMap: { ...DEFAULT_PARTIAL_MULTIPLIER_MAP, ...Object.fromEntries(Object.entries(partialMultiplierMap).map(([k, v]) => [k, Number(v)])) },
     autoAccept: config.autoAccept === true,
     maxFileBytes: num(limits.maxFileBytes, DEFAULT_LIMITS.maxFileBytes),
@@ -240,6 +252,25 @@ export function normalizeGpaDocumentsPolicy(raw: unknown): GpaDocumentsPolicy {
 export function getGpaDocumentsPolicy(scoring: unknown): GpaDocumentsPolicy {
   const config = (scoring && typeof scoring === 'object' ? scoring : {}) as Record<string, unknown>
   return normalizeGpaDocumentsPolicy(config.gpaDocuments)
+}
+
+/**
+ * Points for a letter grade plus an optional +/- modifier. When
+ * policy.plusMinusEnabled is on, a modifier shifts the base by 0.3
+ * (A- = 3.7, B+ = 3.3); A+ is policy.aPlusAs43 ? 4.3 : 4.0; F never
+ * goes below 0. Returns undefined for unmapped letters.
+ */
+export function gradePointsFor(letter: string, modifier: string | undefined, policy: GpaDocumentsPolicy): number | undefined {
+  const base = policy.gradePoints[letter.toLowerCase()]
+  if (typeof base !== 'number') return undefined
+  if (!modifier || !policy.plusMinusEnabled) return base
+  if (letter.toLowerCase() === 'f') return base
+  if (modifier === '+') {
+    if (letter.toLowerCase() === 'a') return policy.aPlusAs43 ? 4.3 : base
+    return base + 0.3
+  }
+  if (modifier === '-') return Math.max(0, base - 0.3)
+  return base
 }
 
 /** Multiplier for a staff-accepted partial files result based on coverage years. */

@@ -117,6 +117,49 @@ describe('calculateGpaDocument', () => {
     expect(output.issues.some(i => i.code === 'GRADE_PLUS_MINUS')).toBe(true)
   })
 
+  it('converts +/- grades to points when the scale is enabled', () => {
+    const courses: DocumentExtraction['courses'] = [
+      { name: 'Math', schoolYear: '2025-26', term: 'annual', gradeRaw: 'A-' }, // 3.7
+      { name: 'English', schoolYear: '2025-26', term: 'annual', gradeRaw: 'B+' }, // 3.3
+      { name: 'Science', schoolYear: '2025-26', term: 'annual', gradeRaw: 'C-' }, // 1.7
+      { name: 'Social Studies', schoolYear: '2025-26', term: 'annual', gradeRaw: 'D+' } // 1.3
+    ]
+    const output = calculateGpaDocument({
+      extractions: [{ fileId: 'f1', extraction: baseExtraction(courses) }],
+      applicant: APPLICANT,
+      policy: policy({ plusMinusEnabled: true })
+    })
+    const core = output.results.find(r => r.scope === 'core')!
+    expect(core.value).toBeCloseTo((3.7 + 3.3 + 1.7 + 1.3) / 4, 4)
+    expect(output.issues.some(i => i.code === 'GRADE_PLUS_MINUS')).toBe(false)
+  })
+
+  it('caps A+ at 4.3 or 4.0 per policy', () => {
+    const courses: DocumentExtraction['courses'] = [
+      { name: 'Math', schoolYear: '2025-26', term: 'annual', gradeRaw: 'A+' }
+    ]
+    const run = (p: ReturnType<typeof policy>) => calculateGpaDocument({
+      extractions: [{ fileId: 'f1', extraction: baseExtraction(courses) }],
+      applicant: APPLICANT,
+      policy: p
+    }).courses[0]!
+    expect(run(policy({ plusMinusEnabled: true, aPlusAs43: true })).gradePoints).toBe(4.3)
+    expect(run(policy({ plusMinusEnabled: true, aPlusAs43: false })).gradePoints).toBe(4)
+  })
+
+  it('keeps F variants at 0 when the scale is enabled', () => {
+    const courses: DocumentExtraction['courses'] = [
+      { name: 'Math', schoolYear: '2025-26', term: 'annual', gradeRaw: 'F+' },
+      { name: 'English', schoolYear: '2025-26', term: 'annual', gradeRaw: 'F-' }
+    ]
+    const output = calculateGpaDocument({
+      extractions: [{ fileId: 'f1', extraction: baseExtraction(courses) }],
+      applicant: APPLICANT,
+      policy: policy({ plusMinusEnabled: true })
+    })
+    expect(output.courses.every(c => c.gradePoints === 0)).toBe(true)
+  })
+
   it('blocks on illegible or progress-report documents', () => {
     const output = calculateGpaDocument({
       extractions: [{ fileId: 'f1', extraction: baseExtraction([], { documentType: 'progress_report' }) }],
