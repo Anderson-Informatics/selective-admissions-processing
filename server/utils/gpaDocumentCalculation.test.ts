@@ -200,7 +200,7 @@ describe('TERM_WEIGHTS', () => {
 
 describe('normalizeSchoolYear', () => {
   it('canonicalizes common encodings', () => {
-    for (const value of ['2024-25', '2024-2025', '2024/25', '2024 25', '24-25', '24.25', '24/25', "'24-'25", '2425', '2024']) {
+    for (const value of ['2024-25', '2024-2025', '2024/25', '2024 25', '24-25', '24.25', '24/25', '\'24-\'25', '2425', '2024']) {
       expect(normalizeSchoolYear(value)).toBe('2024-25')
     }
   })
