@@ -45,6 +45,12 @@ watchEffect(() => {
   }
 })
 
+const activeTab = ref('queue')
+const tabItems = [
+  { label: 'Review queue', value: 'queue' },
+  { label: 'Candidates', value: 'candidates' }
+]
+
 const stateItems: SelectItem[] = [
   { label: 'Needs review', value: 'needs_review' },
   { label: 'Proposed', value: 'proposed' },
@@ -159,6 +165,102 @@ function fileUrl(file: { entryId: string, fileId: string }) {
   const submissionId = detail.value?.run?.submissionId || ''
   return `/api/gpa/documents/file?entryId=${encodeURIComponent(file.entryId)}&fileId=${encodeURIComponent(file.fileId)}&submissionId=${encodeURIComponent(submissionId)}`
 }
+
+// ---------------------------------------------------------------------------
+// Candidates tab
+// ---------------------------------------------------------------------------
+interface CandidateRow {
+  submissionId: string
+  submissionIdInt?: number
+  applicationId: string
+  applicationName: string
+  studentName: string
+  eligible: boolean
+  reasons: string[]
+  fileCount: number
+  gpaStatus?: string
+  resolvedSource?: string
+  latestRun?: { state: string, revision: number, coreGpa?: number | null, updatedAt?: string }
+}
+
+const candidateSearchInput = ref('')
+const candidateSearch = ref('')
+const { data: candidates, status: candidatesStatus, refresh: refreshCandidates } = useAsyncData<{
+  records: CandidateRow[]
+  total: number
+  eligible: number
+}>('gpa-document-candidates', (_nuxtApp, { signal }) => {
+  if (!selectedCycleId.value || activeTab.value !== 'candidates') return Promise.resolve({ records: [], total: 0, eligible: 0 })
+  return requestFetch('/api/gpa/documents/candidates', {
+    signal,
+    query: { cycleId: selectedCycleId.value, search: candidateSearch.value }
+  })
+}, { watch: [selectedCycleId, activeTab, candidateSearch] })
+
+const candidateColumns: TableColumn<CandidateRow>[] = [
+  { id: 'select', header: '', enableSorting: false },
+  { accessorKey: 'submissionIdInt', header: 'Sub ID' },
+  { accessorKey: 'studentName', header: 'Applicant' },
+  { accessorKey: 'applicationName', header: 'Application' },
+  { accessorKey: 'fileCount', header: 'Files' },
+  { id: 'scope', header: 'Scope' },
+  { id: 'latestRun', header: 'Latest run' },
+  { accessorKey: 'resolvedSource', header: 'GPA source' },
+  { accessorKey: 'gpaStatus', header: 'GPA status' }
+]
+
+const selectedIds = ref<Set<string>>(new Set())
+watch([selectedCycleId, candidateSearch], () => {
+  selectedIds.value = new Set()
+})
+
+function isSelected(row: CandidateRow) {
+  return selectedIds.value.has(row.submissionId)
+}
+function toggleCandidate(row: CandidateRow) {
+  const next = new Set(selectedIds.value)
+  if (next.has(row.submissionId)) next.delete(row.submissionId)
+  else next.add(row.submissionId)
+  selectedIds.value = next
+}
+const eligibleRecords = computed(() => (candidates.value?.records || []).filter(r => r.eligible))
+const allEligibleSelected = computed(() => eligibleRecords.value.length > 0 && eligibleRecords.value.every(r => selectedIds.value.has(r.submissionId)))
+function toggleAllEligible() {
+  if (allEligibleSelected.value) {
+    selectedIds.value = new Set()
+    return
+  }
+  selectedIds.value = new Set(eligibleRecords.value.map(r => r.submissionId))
+}
+
+const candidatesDryRun = ref(false)
+const launching = ref(false)
+async function processCandidates(ids: string[]) {
+  if (!ids.length) return
+  launching.value = true
+  try {
+    await requestFetch('/api/jobs', {
+      method: 'POST',
+      body: {
+        type: 'gpa_documents_process',
+        cycleId: selectedCycleId.value,
+        payload: { submissionIds: ids, dryRun: candidatesDryRun.value }
+      }
+    })
+    toast.add({ title: `Queued GPA document processing for ${ids.length} submission${ids.length === 1 ? '' : 's'}`, color: 'success' })
+    selectedIds.value = new Set()
+  } catch (error: unknown) {
+    const message = (error as { data?: { statusMessage?: string } })?.data?.statusMessage || 'Failed to queue job'
+    toast.add({ title: message, color: 'error' })
+  } finally {
+    launching.value = false
+  }
+}
+
+function scopeLabel(row: CandidateRow) {
+  if (row.eligible) return 'eligible'
+  return row.reasons.join('; ')
+}
 </script>
 
 <template>
@@ -175,31 +277,74 @@ function fileUrl(file: { entryId: string, fileId: string }) {
         class="w-64"
         placeholder="Cycle"
       />
-      <USelect
-        v-model="selectedState"
-        :items="stateItems"
-        class="w-48"
+      <UTabs
+        v-model="activeTab"
+        :items="tabItems"
+        :content="false"
       />
-      <UInput
-        v-model="searchInput"
-        placeholder="Search name or submission ID"
-        class="w-72"
-        @keyup.enter="search = searchInput"
-      />
-      <UButton
-        label="Search"
-        @click="search = searchInput"
-      />
-      <UButton
-        label="Refresh"
-        variant="soft"
-        icon="i-lucide-refresh-cw"
-        @click="refresh()"
-      />
+      <template v-if="activeTab === 'queue'">
+        <USelect
+          v-model="selectedState"
+          :items="stateItems"
+          class="w-48"
+        />
+        <UInput
+          v-model="searchInput"
+          placeholder="Search name or submission ID"
+          class="w-72"
+          @keyup.enter="search = searchInput"
+        />
+        <UButton
+          label="Search"
+          @click="search = searchInput"
+        />
+        <UButton
+          label="Refresh"
+          variant="soft"
+          icon="i-lucide-refresh-cw"
+          @click="refresh()"
+        />
+      </template>
+      <template v-else>
+        <UInput
+          v-model="candidateSearchInput"
+          placeholder="Search name or submission ID"
+          class="w-72"
+          @keyup.enter="candidateSearch = candidateSearchInput"
+        />
+        <UButton
+          label="Search"
+          @click="candidateSearch = candidateSearchInput"
+        />
+        <UCheckbox
+          v-model="candidatesDryRun"
+          label="Dry run"
+        />
+        <UButton
+          :label="`Process selected (${selectedIds.size})`"
+          :loading="launching"
+          :disabled="!selectedIds.size || !selectedCycleId"
+          @click="processCandidates([...selectedIds])"
+        />
+        <UButton
+          :label="`Process all eligible (${candidates?.eligible ?? 0})`"
+          color="neutral"
+          variant="outline"
+          :loading="launching"
+          :disabled="!candidates?.eligible || !selectedCycleId"
+          @click="processCandidates(eligibleRecords.map(r => r.submissionId))"
+        />
+        <UButton
+          label="Refresh"
+          variant="soft"
+          icon="i-lucide-refresh-cw"
+          @click="refreshCandidates()"
+        />
+      </template>
     </div>
 
     <div
-      v-if="data?.counts"
+      v-if="activeTab === 'queue' && data?.counts"
       class="flex flex-wrap gap-2 text-xs"
     >
       <UBadge
@@ -213,6 +358,7 @@ function fileUrl(file: { entryId: string, fileId: string }) {
     </div>
 
     <UTable
+      v-if="activeTab === 'queue'"
       :data="data?.records || []"
       :columns="columns"
       :loading="status === 'pending'"
@@ -240,13 +386,78 @@ function fileUrl(file: { entryId: string, fileId: string }) {
       </template>
     </UTable>
 
+    <UTable
+      v-else
+      :data="candidates?.records || []"
+      :columns="candidateColumns"
+      :loading="candidatesStatus === 'pending'"
+    >
+      <template #select-cell="{ row }">
+        <UCheckbox
+          :model-value="isSelected(row.original)"
+          :disabled="!row.original.eligible"
+          @update:model-value="toggleCandidate(row.original)"
+        />
+      </template>
+      <template #fileCount-cell="{ row }">
+        {{ row.original.fileCount || '—' }}
+      </template>
+      <template #scope-cell="{ row }">
+        <UBadge
+          v-if="row.original.eligible"
+          color="success"
+          variant="subtle"
+          label="eligible"
+        />
+        <template v-else>
+          <span class="text-muted text-xs">{{ scopeLabel(row.original) }}</span>
+          <NuxtLink
+            v-if="row.original.reasons.some(r => r.includes('configured'))"
+            :to="`/applications/${row.original.applicationId}`"
+            class="text-xs text-primary underline ml-1"
+          >configure</NuxtLink>
+        </template>
+      </template>
+      <template #latestRun-cell="{ row }">
+        <UBadge
+          v-if="row.original.latestRun"
+          :color="(stateColors[row.original.latestRun.state] as any) || 'neutral'"
+          variant="subtle"
+        >
+          {{ row.original.latestRun.state }} (rev {{ row.original.latestRun.revision }})
+        </UBadge>
+        <span
+          v-else
+          class="text-muted"
+        >—</span>
+      </template>
+      <template #resolvedSource-cell="{ row }">
+        {{ row.original.resolvedSource || '—' }}
+      </template>
+      <template #gpaStatus-cell="{ row }">
+        {{ row.original.gpaStatus || '—' }}
+      </template>
+    </UTable>
+
     <div class="flex items-center justify-between text-sm text-muted">
-      <span>{{ data?.total || 0 }} runs</span>
-      <UPagination
-        v-model:page="page"
-        :total="data?.total || 0"
-        :items-per-page="limit"
-      />
+      <template v-if="activeTab === 'queue'">
+        <span>{{ data?.total || 0 }} runs</span>
+        <UPagination
+          v-model:page="page"
+          :total="data?.total || 0"
+          :items-per-page="limit"
+        />
+      </template>
+      <template v-else>
+        <span>{{ candidates?.total || 0 }} submissions — {{ candidates?.eligible || 0 }} eligible</span>
+        <UButton
+          v-if="eligibleRecords.length"
+          :label="allEligibleSelected ? 'Deselect all eligible' : 'Select all eligible'"
+          variant="ghost"
+          size="xs"
+          @click="toggleAllEligible"
+        />
+      </template>
     </div>
 
     <USlideover
@@ -371,7 +582,7 @@ function fileUrl(file: { entryId: string, fileId: string }) {
                     {{ c.gradePoints ?? '—' }}
                   </td>
                   <td class="p-1">
-                    {{ c.weight?.toFixed(2) ?? '—' }}
+                    {{ typeof c.weight === 'number' ? c.weight.toFixed(2) : '—' }}
                   </td>
                   <td class="p-1">
                     {{ c.classification || '—' }}
