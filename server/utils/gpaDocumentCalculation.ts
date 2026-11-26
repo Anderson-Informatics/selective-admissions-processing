@@ -1,6 +1,6 @@
 import type { DocumentExtraction } from './gpaDocumentExtraction'
 import type { GpaCourseRow, GpaDocumentIssue, GpaPrintedCandidate, GpaScopeResult } from '../models/GpaDocumentRun'
-import { normalizeCourseName, partialFilesMultiplier, type CoreArea, type GpaDocumentsPolicy } from './gpaDocumentPolicy'
+import { classifyCourseName, inferGradeLevelFromName, inferTermFromLabel, normalizeCourseName, normalizeSchoolYear, partialFilesMultiplier, type CoreArea, type GpaDocumentsPolicy } from './gpaDocumentPolicy'
 
 // ---------------------------------------------------------------------------
 // Deterministic GPA document math — pure functions, no I/O.
@@ -108,7 +108,7 @@ export function calculateGpaDocument(input: CalculationInput): CalculationOutput
       issues.push(issue('PROGRESS_REPORT', 'blocking', 'extraction', `Document is a progress report, which is not acceptable grade evidence (file ${fileId})`, { fileId }))
     }
     for (const g of extraction.printedGpas) {
-      printedGpas.push({ label: g.label, value: g.value, scale: g.scale ?? undefined, weighted: g.weighted ?? undefined, schoolYear: g.schoolYear ?? undefined, fileId, page: g.page ?? undefined })
+      printedGpas.push({ label: g.label, value: g.value, scale: g.scale ?? undefined, weighted: g.weighted ?? undefined, schoolYear: normalizeSchoolYear(g.schoolYear), fileId, page: g.page ?? undefined })
     }
   }
 
@@ -126,10 +126,10 @@ export function calculateGpaDocument(input: CalculationInput): CalculationOutput
       const course: GpaCourseRow = {
         name: row.name,
         normalizedName,
-        schoolYear: row.schoolYear || undefined,
-        term: row.term || 'other',
+        schoolYear: normalizeSchoolYear(row.schoolYear),
+        term: (row.term && row.term !== 'other' ? row.term : inferTermFromLabel(row.termLabel)) || row.term || 'other',
         termLabel: row.termLabel || undefined,
-        gradeLevel: row.gradeLevel ?? undefined,
+        gradeLevel: row.gradeLevel ?? inferGradeLevelFromName(row.name, input.policy.gradeLevelStems, input.policy.gradeLevelDenyStems),
         gradeRaw: row.gradeRaw || undefined,
         gradeLetter: row.gradeLetter || undefined,
         credits: row.credits ?? undefined,
@@ -138,15 +138,15 @@ export function calculateGpaDocument(input: CalculationInput): CalculationOutput
         includeCore: false,
         includeTotal: false
       }
-      const mapped = input.policy.coreCourseMap[normalizedName]
-      if (mapped && mapped !== 'noncore') {
-        course.coreArea = mapped
-        course.classification = 'core'
+      const mapped = classifyCourseName(normalizedName, input.policy.coreCourseMap)
+      if (mapped === 'ambiguous') {
+        course.classification = 'ambiguous'
       } else if (mapped === 'noncore') {
         course.classification = 'noncore'
         course.excludeReason = 'Non-core subject'
       } else {
-        course.classification = 'ambiguous'
+        course.coreArea = mapped
+        course.classification = 'core'
       }
       const { letter, issue: letterIssue } = courseLetter(row)
       if (letter) {

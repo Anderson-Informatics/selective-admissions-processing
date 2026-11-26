@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { calculateGpaDocument, canAutoAccept, matchStudentName, partialAcceptanceMultiplier, TERM_WEIGHTS } from './gpaDocumentCalculation'
-import { normalizeGpaDocumentsPolicy, normalizeCourseName } from './gpaDocumentPolicy'
+import { classifyCourseName, inferGradeLevelFromName, inferTermFromLabel, normalizeGpaDocumentsPolicy, normalizeCourseName, normalizeSchoolYear } from './gpaDocumentPolicy'
 import type { DocumentExtraction } from './gpaDocumentExtraction'
 
 const policy = (overrides: Record<string, unknown> = {}) => normalizeGpaDocumentsPolicy({
@@ -195,5 +195,97 @@ describe('TERM_WEIGHTS', () => {
     expect(TERM_WEIGHTS.annual).toBe(1)
     expect(TERM_WEIGHTS.semester).toBe(0.5)
     expect(TERM_WEIGHTS.quarter).toBe(0.25)
+  })
+})
+
+describe('normalizeSchoolYear', () => {
+  it('canonicalizes common encodings', () => {
+    for (const value of ['2024-25', '2024-2025', '2024/25', '2024 25', '24-25', '24.25', '24/25', "'24-'25", '2425', '2024']) {
+      expect(normalizeSchoolYear(value)).toBe('2024-25')
+    }
+  })
+  it('leaves unparseable or mismatched values raw', () => {
+    expect(normalizeSchoolYear('')).toBeUndefined()
+    expect(normalizeSchoolYear('24.27')).toBe('24.27')
+    expect(normalizeSchoolYear('unknown')).toBe('unknown')
+  })
+})
+
+describe('classifyCourseName', () => {
+  const map = policy().coreCourseMap
+  it('matches core subjects inside longer names', () => {
+    expect(classifyCourseName('ela 7', map)).toBe('ela')
+    expect(classifyCourseName('social studies 6', map)).toBe('social')
+    expect(classifyCourseName('math 8', map)).toBe('math')
+    expect(classifyCourseName('science 6', map)).toBe('science')
+  })
+  it('prefers longer keys so noncore overrides apply', () => {
+    expect(classifyCourseName('computer science', map)).toBe('noncore')
+    expect(classifyCourseName('physical education', map)).toBe('noncore')
+  })
+  it('honorifics normalize away so base keys match', () => {
+    expect(classifyCourseName(normalizeCourseName('Advanced Mathematics'), map)).toBe('math')
+    expect(classifyCourseName(normalizeCourseName('Accelerated English'), map)).toBe('ela')
+  })
+  it('returns ambiguous for unmapped names', () => {
+    expect(classifyCourseName('underwater basket weaving', map)).toBe('ambiguous')
+  })
+})
+
+describe('inferGradeLevelFromName', () => {
+  it('infers grade digits after grade-labeled stems', () => {
+    expect(inferGradeLevelFromName('ELA 7')).toBe(7)
+    expect(inferGradeLevelFromName('Social Studies 6')).toBe(6)
+    expect(inferGradeLevelFromName('Math 8')).toBe(8)
+    expect(inferGradeLevelFromName('Science 5')).toBe(5)
+  })
+  it('rejects course-level digits on leveled subjects', () => {
+    expect(inferGradeLevelFromName('Algebra 1')).toBeUndefined()
+    expect(inferGradeLevelFromName('Spanish 2')).toBeUndefined()
+    expect(inferGradeLevelFromName('Band 7')).toBeUndefined()
+    expect(inferGradeLevelFromName('Computer Science 7')).toBeUndefined()
+  })
+  it('explicit grade phrases always infer', () => {
+    expect(inferGradeLevelFromName('English Grade 7')).toBe(7)
+    expect(inferGradeLevelFromName('History 7th Grade')).toBe(7)
+  })
+})
+
+describe('inferTermFromLabel', () => {
+  it('maps common period labels', () => {
+    expect(inferTermFromLabel('Q2')).toBe('quarter')
+    expect(inferTermFromLabel('3rd Quarter')).toBe('quarter')
+    expect(inferTermFromLabel('Sem 1')).toBe('semester')
+    expect(inferTermFromLabel('Fall')).toBe('semester')
+    expect(inferTermFromLabel('T2')).toBe('trimester')
+    expect(inferTermFromLabel('Final')).toBe('annual')
+    expect(inferTermFromLabel('')).toBeUndefined()
+  })
+})
+
+describe('extraction-noise resilience', () => {
+  it('unifies "24.25" style years and classifies ELA-style names into coverage', () => {
+    // Full core set for two quarters written as '24.25' — should count 0.5yr toward 2024-25.
+    const courses: DocumentExtraction['courses'] = []
+    for (const name of ['ELA 7', 'Math 7', 'Science 7', 'Social Studies 7']) {
+      for (const q of ['Q1', 'Q2']) {
+        courses.push({ name, schoolYear: '24.25', termLabel: q, gradeRaw: 'A' })
+      }
+    }
+    const output = calculateGpaDocument({
+      extractions: [{ fileId: 'f', extraction: baseExtraction(courses, { gradeLevel: '7' }) }],
+      applicant: APPLICANT,
+      policy: policy()
+    })
+    const core = output.results.find(r => r.scope === 'core')!
+    expect(core.coverageYears).toBeCloseTo(0.5)
+    expect(core.value).toBeCloseTo(4.0)
+    expect(output.issues.some(i => i.code === 'COURSE_AMBIGUOUS')).toBe(false)
+    expect(output.issues.some(i => i.code === 'TERM_UNKNOWN')).toBe(false)
+    expect(output.courses.every(c => c.schoolYear === '2024-25')).toBe(true)
+    expect(output.courses.every(c => c.gradeLevel === 7)).toBe(true)
+    // 2024-25 coverage exists so no SCHOOL_YEAR_MISSING for it; 2025-26 still missing.
+    expect(output.issues.filter(i => i.code === 'SCHOOL_YEAR_MISSING').length).toBe(1)
+    expect(output.issues.some(i => i.code === 'SCHOOL_YEAR_MISSING' && i.message.includes('2024-25'))).toBe(false)
   })
 })
