@@ -134,24 +134,25 @@ function wordPhraseRe(phrase: string): RegExp {
 
 /**
  * Canonicalizes school-year labels to 'YYYY-YY'. Accepts '2024-25',
- * '2024-2025', '24-25', '24.25', '24/25', "'24-'25", '2425', and bare '2024'.
+ * '2024-2025', '24-25', '24.25', '24/25', "'24-'25", '2425', and bare '2024',
+ * embedded anywhere in the label ('Track 24/25', 'SY 2024-2025').
  * Returns the trimmed original when no valid year pattern is found.
  */
 export function normalizeSchoolYear(value: unknown): string | undefined {
   const raw = String(value ?? '').trim().replace(/[’']/g, '')
   if (!raw) return undefined
-  const compact = raw.replace(/[\s\-–—/.]+/g, '')
   const canon = (start: number) => `${start}-${String((start + 1) % 100).padStart(2, '0')}`
-  let m = compact.match(/^(20\d{2})(\d{2})?$/)
-  if (m) return canon(Number(m[1]))
-  m = compact.match(/^(\d{2})(\d{2})$/)
-  if (m && Number(m[2]) === (Number(m[1]) + 1) % 100) return canon(2000 + Number(m[1]))
-  m = raw.match(/^(20\d{2})\s*[-–—/.]?\s*(20\d{2}|\d{2})$/)
-  if (m) {
-    const start = Number(m[1])
-    const end = Number(m[2]) % 100
-    if (end === (start + 1) % 100) return canon(start)
+  // A 4-digit start year anywhere in the label, optionally followed by an end year.
+  const four = raw.match(/\b(20\d{2})\s*[-–—/.]?\s*(20\d{2}|\d{2})\b/) || raw.match(/\b(20\d{2})\b/)
+  if (four) {
+    const start = Number(four[1])
+    const end = four[2] ? Number(four[2]) % 100 : undefined
+    if (end === undefined || end === (start + 1) % 100) return canon(start)
+    return raw
   }
+  // A consecutive two-digit pair: '24/25', '24-25', '24 25', '2425'.
+  const pair = raw.match(/\b(\d{2})\s*[-–—/. ]\s*(\d{2})\b/) || raw.match(/\b(\d{2})(\d{2})\b/)
+  if (pair && Number(pair[2]) === (Number(pair[1]) + 1) % 100) return canon(2000 + Number(pair[1]))
   return raw
 }
 

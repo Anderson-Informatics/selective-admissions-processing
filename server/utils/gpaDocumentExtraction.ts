@@ -116,9 +116,11 @@ const PROMPT = [
   '  trimester, quarter, other), term label (e.g. "Q2", "Fall"), grade level of the student for that',
   '  row, the grade exactly as printed (gradeRaw), the letter grade if shown (gradeLetter), credits',
   '  if printed, and the page number the row appears on.',
-  '- subject: when a row is a sub-category under a printed subject heading (e.g. "Reading" under',
-  '  "ELA", "Number Sense" under "Mathematics"), report that heading exactly as printed, repeated',
-  '  on every sub-row. Use null for standalone courses.',
+  '- subject: REQUIRED on every row — the subject or section heading the row appears under,',
+  '  exactly as printed. For sub-category rows (e.g. "Reading" under "ELA", "The Number System"',
+  '  under "Mathematics", "Culture" under "Social Studies") report the parent heading, repeated',
+  '  identically on every sub-row. For standalone course rows report the course\'s own subject',
+  '  (e.g. "Mathematics" for "Math 7", "ELA" for "English 7").',
   'Do not include conduct, attendance, or comment rows unless they carry an academic grade.',
   'If a value is not visible use null. Do not guess or reconstruct missing grades.'
 ].join('\n')
