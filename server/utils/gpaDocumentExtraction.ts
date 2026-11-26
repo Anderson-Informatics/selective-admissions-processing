@@ -133,9 +133,12 @@ export function createOpenAIProvider(config: OpenAIProviderConfig): GpaExtractio
   return {
     name: 'openai',
     async extract(file: StagedFile) {
+      const imageMime = /(?:^image\/(jpeg|png)$)/i.test(file.contentType)
+        ? file.contentType
+        : file.fileName.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg'
       const contentBlock = file.mediaKind === 'pdf'
-        ? { type: 'input_file', file_data: `data:application/pdf;base64,${file.bytes.toString('base64')}` }
-        : { type: 'input_image', image_url: `data:${file.contentType};base64,${file.bytes.toString('base64')}` }
+        ? { type: 'input_file', filename: file.fileName, file_data: `data:application/pdf;base64,${file.bytes.toString('base64')}` }
+        : { type: 'input_image', image_url: `data:${imageMime};base64,${file.bytes.toString('base64')}` }
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(), timeoutMs)
       try {
