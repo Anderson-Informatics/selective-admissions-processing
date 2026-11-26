@@ -10,36 +10,40 @@ import type { StagedFile } from './gpaDocumentFiles'
 // instructions. The model has no tools, no browsing, no execution.
 // ---------------------------------------------------------------------------
 
+const undef = <T>(v: T | null | undefined) => v ?? undefined
+
 export const extractedCourseSchema = z.object({
   name: z.string().min(1),
-  schoolYear: z.string().optional(),
-  term: z.enum(['annual', 'semester', 'trimester', 'quarter', 'other']).optional(),
-  termLabel: z.string().optional(),
-  gradeLevel: z.number().optional(),
-  gradeRaw: z.string().optional(),
-  gradeLetter: z.string().optional(),
-  credits: z.number().optional(),
-  page: z.number().int().positive().optional()
+  schoolYear: z.string().nullish().transform(undef),
+  term: z.enum(['annual', 'semester', 'trimester', 'quarter', 'other']).nullish().transform(undef),
+  termLabel: z.string().nullish().transform(undef),
+  gradeLevel: z.number().nullish().transform(undef),
+  gradeRaw: z.string().nullish().transform(undef),
+  gradeLetter: z.string().nullish().transform(undef),
+  credits: z.number().nullish().transform(undef),
+  page: z.number().int().positive().nullish().transform(undef)
 })
 
 export const extractedPrintedGpaSchema = z.object({
   label: z.string().min(1),
   value: z.number(),
-  scale: z.number().optional(),
-  weighted: z.boolean().optional(),
-  schoolYear: z.string().optional(),
-  page: z.number().int().positive().optional()
+  scale: z.number().nullish().transform(undef),
+  weighted: z.boolean().nullish().transform(undef),
+  schoolYear: z.string().nullish().transform(undef),
+  page: z.number().int().positive().nullish().transform(undef)
 })
 
+const nullishArray = <T extends z.ZodTypeAny>(schema: T) => z.array(schema).nullish().transform(v => v ?? [])
+
 export const documentExtractionSchema = z.object({
-  studentName: z.string().optional(),
-  schoolName: z.string().optional(),
-  gradeLevel: z.string().optional(),
+  studentName: z.string().nullish().transform(undef),
+  schoolName: z.string().nullish().transform(undef),
+  gradeLevel: z.string().nullish().transform(undef),
   documentType: z.enum(['report_card', 'transcript', 'progress_report', 'other']),
   legible: z.boolean(),
-  printedGpas: z.array(extractedPrintedGpaSchema).default([]),
-  courses: z.array(extractedCourseSchema).default([]),
-  notes: z.string().optional()
+  printedGpas: nullishArray(extractedPrintedGpaSchema),
+  courses: nullishArray(extractedCourseSchema),
+  notes: z.string().nullish().transform(undef)
 })
 
 export type DocumentExtraction = z.infer<typeof documentExtractionSchema>
