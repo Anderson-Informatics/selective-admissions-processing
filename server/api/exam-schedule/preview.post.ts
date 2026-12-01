@@ -40,7 +40,7 @@ export default defineEventHandler(async (event) => {
     })
 
   return {
-    session: { labelId: session.externalId, name: session.name, date: formatSessionDateLong(session.name) },
+    session: { labelId: session.externalId, name: session.name, date: formatSessionDateLong(session.name, undefined, context.seasonYear) },
     rows,
     assignments: result.assignments,
     diagnostics: result.diagnostics,

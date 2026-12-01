@@ -516,12 +516,24 @@ function detroitToday(now: Date): Date {
   return new Date(get('year'), get('month') - 1, get('day'))
 }
 
-/** Resolves a session label name like "HSPT Nov 21" to the next upcoming month/day (next year if already past). */
-export function resolveSessionDate(sessionName: string, now: Date = new Date()): Date | null {
+/** Parses a 4-digit year out of a cycle's `year` string ("2026" → 2026). */
+export function examSeasonYear(year?: unknown): number | undefined {
+  const match = /\b(\d{4})\b/.exec(String(year ?? ''))
+  return match ? Number(match[1]) : undefined
+}
+
+/**
+ * Resolves a session label name like "HSPT Nov 21" to a calendar date.
+ * With `seasonYear` (the cycle's admission year), Jul–Dec map to that year and
+ * Jan–Jun to the following year, so past dates keep their real year. Without
+ * it, falls back to the next upcoming month/day (next year if already past).
+ */
+export function resolveSessionDate(sessionName: string, now: Date = new Date(), seasonYear?: number): Date | null {
   const match = /([A-Za-z]{3})\s+(\d{1,2})/.exec(sessionName.replace(/^\s*HSPT\s*/i, ''))
   const month = match ? MONTH_INDEX[match[1]!.slice(0, 3).toLowerCase()] : undefined
   if (month === undefined) return null
   const day = Number(match![2])
+  if (seasonYear !== undefined) return new Date(seasonYear + (month <= 5 ? 1 : 0), month, day)
   const today = detroitToday(now)
   let date = new Date(today.getFullYear(), month, day)
   if (date.getTime() < today.getTime()) date = new Date(today.getFullYear() + 1, month, day)
@@ -529,15 +541,15 @@ export function resolveSessionDate(sessionName: string, now: Date = new Date()):
 }
 
 /** "Saturday, November 21, 2026" — used in applicant-facing messages. */
-export function formatSessionDateLong(sessionName: string, now?: Date): string {
-  const date = resolveSessionDate(sessionName, now)
+export function formatSessionDateLong(sessionName: string, now?: Date, seasonYear?: number): string {
+  const date = resolveSessionDate(sessionName, now, seasonYear)
   if (!date) return sessionName
   return new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }).format(date)
 }
 
 /** "11/21/2026" — used on the exam scheduling page for admin display. */
-export function formatSessionDateShort(sessionName: string, now?: Date): string {
-  const date = resolveSessionDate(sessionName, now)
+export function formatSessionDateShort(sessionName: string, now?: Date, seasonYear?: number): string {
+  const date = resolveSessionDate(sessionName, now, seasonYear)
   if (!date) return sessionName
   return `${date.getMonth() + 1}/${date.getDate()}/${date.getFullYear()}`
 }
@@ -583,7 +595,8 @@ export function examSessionTokens(
   groupKey: string,
   sessionName: string,
   config: ExamSchedulingConfig,
-  now?: Date
+  now?: Date,
+  seasonYear?: number
 ): ExamSessionTokens {
   const def = EXAM_GROUP_DEFS.find(group => group.key === groupKey)
   const primaryLabel = def?.examLetter
@@ -594,7 +607,7 @@ export function examSessionTokens(
     label: primaryLabel,
     arrivalTime: def?.arrivalTime || '',
     entrance: def?.entrance || '',
-    date: formatSessionDateLong(sessionName, now),
+    date: formatSessionDateLong(sessionName, now, seasonYear),
     note: (groupKey && config.groups[groupKey]?.note) || '',
     location: details?.text || '',
     locationHtml: details?.html || '',
@@ -606,11 +619,12 @@ export function examSessionTokens(
 export function examSessionForSubmission(
   submissionId: string,
   config: ExamSchedulingConfig,
-  now?: Date
+  now?: Date,
+  seasonYear?: number
 ): ExamSessionTokens | undefined {
   for (const record of Object.values(config.schedules || {})) {
     const groupKey = record.assignments?.[submissionId]
-    if (groupKey) return examSessionTokens(groupKey, record.sessionName, config, now)
+    if (groupKey) return examSessionTokens(groupKey, record.sessionName, config, now, seasonYear)
   }
   return undefined
 }

@@ -1,7 +1,7 @@
 import { CycleModel } from '~~/server/models/Cycle'
 import { MetadataModel } from '~~/server/models/Metadata'
 import { SubmissionModel } from '~~/server/models/Submission'
-import { detectSessions, EXAM_GROUP_DEFS, formatSessionDateShort, normalizeExamSchedulingConfig, resolveSessionDate } from '~~/server/utils/examScheduling'
+import { detectSessions, EXAM_GROUP_DEFS, examSeasonYear, formatSessionDateShort, normalizeExamSchedulingConfig, resolveSessionDate } from '~~/server/utils/examScheduling'
 
 export default defineEventHandler(async (event) => {
   await requireAuth(event)
@@ -18,10 +18,11 @@ export default defineEventHandler(async (event) => {
   ])
   const config = normalizeExamSchedulingConfig(cycle.examScheduling as Record<string, unknown> | undefined)
   const now = new Date()
+  const seasonYear = examSeasonYear((cycle as { year?: string }).year)
   const sessions = detectSessions(submissions, labels, config.sessionLabelPattern)
     .filter(session => session.count > 0)
-    .map(session => ({ ...session, date: formatSessionDateShort(session.name, now) }))
-    .sort((a, b) => (resolveSessionDate(a.name, now)?.getTime() || 0) - (resolveSessionDate(b.name, now)?.getTime() || 0))
+    .map(session => ({ ...session, date: formatSessionDateShort(session.name, now, seasonYear) }))
+    .sort((a, b) => (resolveSessionDate(a.name, now, seasonYear)?.getTime() || 0) - (resolveSessionDate(b.name, now, seasonYear)?.getTime() || 0))
   return {
     cycleId: String(cycle._id),
     config,

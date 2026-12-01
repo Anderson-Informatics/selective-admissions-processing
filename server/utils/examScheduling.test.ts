@@ -5,6 +5,7 @@ import {
   resolveExamReviews,
   classifySpecialGroup,
   detectSessions,
+  examSeasonYear,
   examSessionForSubmission,
   examSessionTokens,
   formatSessionDateLong,
@@ -332,6 +333,23 @@ describe('resolveSessionDate', () => {
 
   it('returns null for unparseable names', () => {
     expect(resolveSessionDate('HSPT Session A', now)).toBeNull()
+  })
+
+  it('anchors Jul–Dec months to the season year even when the date has passed', () => {
+    const date = resolveSessionDate('HSPT Nov 21', new Date('2026-12-01T12:00:00-05:00'), 2026)!
+    expect([date.getFullYear(), date.getMonth(), date.getDate()]).toEqual([2026, 10, 21])
+  })
+
+  it('anchors Jan–Jun months to the year after the season year', () => {
+    const date = resolveSessionDate('HSPT Jan 10', new Date('2026-12-01T12:00:00-05:00'), 2026)!
+    expect([date.getFullYear(), date.getMonth(), date.getDate()]).toEqual([2027, 0, 10])
+  })
+
+  it('extracts a season year from a cycle year string', () => {
+    expect(examSeasonYear('2026')).toBe(2026)
+    expect(examSeasonYear('Fall 2026')).toBe(2026)
+    expect(examSeasonYear(undefined)).toBeUndefined()
+    expect(examSeasonYear('')).toBeUndefined()
   })
 })
 

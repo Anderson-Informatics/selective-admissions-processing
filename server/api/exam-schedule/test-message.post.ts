@@ -49,7 +49,7 @@ export default defineEventHandler(async (event) => {
     routing: normalizeRoutingConfig(stage.routing)
   }))
   const routingContext = buildRoutingContext(submission, routingStages, reviews)
-  routingContext.examSession = { ...examSessionTokens(group.key, session.name, config) }
+  routingContext.examSession = { ...examSessionTokens(group.key, session.name, config, undefined, context.seasonYear) }
 
   const subject = renderMergeFields(template.subject, routingContext, { optionLabels, libraries })
   const rendered = renderMergeFields(template.bodyHtml, routingContext, { mode: 'html', optionLabels, libraries })

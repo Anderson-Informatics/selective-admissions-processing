@@ -16,9 +16,10 @@ export default defineEventHandler(async (event) => {
   if (!session) throw createError({ statusCode: 404, statusMessage: 'Session label not found' })
 
   const now = new Date()
+  const seasonYear = context.seasonYear
   const sessions = detectSessions(context.submissions, context.labels, context.config.sessionLabelPattern)
     .filter(entry => entry.count > 0)
-    .sort((a, b) => (resolveSessionDate(a.name, now)?.getTime() || 0) - (resolveSessionDate(b.name, now)?.getTime() || 0))
+    .sort((a, b) => (resolveSessionDate(a.name, now, seasonYear)?.getTime() || 0) - (resolveSessionDate(b.name, now, seasonYear)?.getTime() || 0))
   const index = sessions.findIndex(entry => entry.labelId === body.sessionLabelId)
   const next = index >= 0 ? sessions[index + 1] : undefined
   if (!next) {
@@ -41,8 +42,8 @@ export default defineEventHandler(async (event) => {
 
   if (body.dryRun) {
     return {
-      pastSession: { labelId: session.externalId, name: session.name, date: formatSessionDateLong(session.name, now) },
-      nextSession: { labelId: next.labelId, name: next.name, date: formatSessionDateLong(next.name, now) },
+      pastSession: { labelId: session.externalId, name: session.name, date: formatSessionDateLong(session.name, now, seasonYear) },
+      nextSession: { labelId: next.labelId, name: next.name, date: formatSessionDateLong(next.name, now, seasonYear) },
       totalMembers: rescheduling.length + detection.takenCount,
       alreadyTaken: detection.takenCount,
       rescheduling

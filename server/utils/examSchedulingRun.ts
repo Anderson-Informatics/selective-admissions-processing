@@ -15,26 +15,28 @@ import {
   type ExamReviewInput,
   type ExamSchedulingConfig,
   type LabelInfo,
-  type SchedulableSubmission
+  type SchedulableSubmission,
+  examSeasonYear
 } from './examScheduling'
 import { isWithdrawnSubmission } from './submissionStatus'
 
 export interface ExamScheduleContext {
-  cycle: { _id: unknown, examScheduling?: Record<string, unknown> }
+  cycle: { _id: unknown, year?: string, examScheduling?: Record<string, unknown> }
   config: ExamSchedulingConfig
   labels: LabelInfo[]
   submissions: SchedulableSubmission[]
+  seasonYear?: number
 }
 
 export async function loadExamScheduleContext(cycleId: string): Promise<ExamScheduleContext | null> {
-  const cycle = await CycleModel.findById(cycleId).select('examScheduling').lean()
+  const cycle = await CycleModel.findById(cycleId).select('examScheduling year').lean()
   if (!cycle) return null
   const config = normalizeExamSchedulingConfig(cycle.examScheduling as Record<string, unknown> | undefined)
   const [submissions, labels] = await Promise.all([
     SubmissionModel.find({ cycleId }).select('submissionId applicationId submissionIdInt mappedFields.FullName mappedFields.FirstName mappedFields.LastName status labelIds reviewCompletion').lean(),
     MetadataModel.find({ type: 'label' }).select('externalId name').lean()
   ])
-  return { cycle, config, labels, submissions: submissions as SchedulableSubmission[] }
+  return { cycle, config, labels, submissions: submissions as SchedulableSubmission[], seasonYear: examSeasonYear((cycle as { year?: string }).year) }
 }
 
 export async function computeSessionAssignment(

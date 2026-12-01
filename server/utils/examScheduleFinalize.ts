@@ -108,7 +108,7 @@ export async function runExamScheduleFinalize(options: {
         routing: normalizeRoutingConfig(stage.routing)
       }))
       const routingContext = buildRoutingContext(submission, routingStages, reviewsBySubmission.get(submission.submissionId) || [])
-      routingContext.examSession = { ...examSessionTokens(assignments[submission.submissionId] || '', sessionName, config) }
+      routingContext.examSession = { ...examSessionTokens(assignments[submission.submissionId] || '', sessionName, config, undefined, context.seasonYear) }
       const subject = renderMergeFields(template.subject, routingContext, { optionLabels, libraries })
       const rendered = renderMergeFields(template.bodyHtml, routingContext, { mode: 'html', optionLabels, libraries })
       await sendSubmissionMessage({ submissionIds: [submission.submissionId], subject: subject.text, body: rendered.text }, submittable)

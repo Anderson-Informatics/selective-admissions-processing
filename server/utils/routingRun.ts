@@ -13,7 +13,7 @@ import { applicantName, routingPreviewFilter } from './routingPreview'
 import { resolveSubmissionRound } from './cycleRounds'
 import { selectDpscdSnapshot } from './dpscdSnapshots'
 import { computeReviewCompletion, resolveGpa, routeSubmission, type ReviewCompletionResult, type ResolvedGpa, type RoutingContext, type RoutingDecision, type RoutingStage } from './routingEvaluator'
-import { examSessionForSubmission, normalizeExamSchedulingConfig } from './examScheduling'
+import { examSeasonYear, examSessionForSubmission, normalizeExamSchedulingConfig } from './examScheduling'
 
 export interface RoutingEvaluationOptions {
   cycleId: string
@@ -88,10 +88,10 @@ export async function loadListOptionLabels(cycleId: string): Promise<Record<stri
 }
 
 export async function loadExamSessionContext(cycleId: string, submissionId: string): Promise<Record<string, string> | undefined> {
-  const cycle = await CycleModel.findById(cycleId).select('examScheduling').lean()
+  const cycle = await CycleModel.findById(cycleId).select('examScheduling year').lean()
   if (!cycle?.examScheduling) return undefined
   const config = normalizeExamSchedulingConfig(cycle.examScheduling as Record<string, unknown>)
-  const tokens = examSessionForSubmission(submissionId, config)
+  const tokens = examSessionForSubmission(submissionId, config, undefined, examSeasonYear((cycle as { year?: string }).year))
   return tokens ? { ...tokens } : undefined
 }
 
