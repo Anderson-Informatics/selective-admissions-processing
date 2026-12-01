@@ -303,8 +303,10 @@ interface MatchContext {
 }
 
 function resolveFuzzyThreshold(threshold?: number) {
-  const config = useRuntimeConfig()
-  return threshold ?? (Number(config.hsptFuzzyThreshold) || 0.6)
+  // useRuntimeConfig is a Nitro auto-import and does not exist inside Netlify
+  // background functions; fall back to process.env there.
+  const config = typeof useRuntimeConfig === 'function' ? useRuntimeConfig() : {} as Record<string, string | undefined>
+  return threshold ?? (Number(config.hsptFuzzyThreshold || process.env.NUXT_HSPT_FUZZY_THRESHOLD) || 0.6)
 }
 
 async function loadMatchContext(cycleId: string): Promise<MatchContext> {
