@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { h, resolveComponent } from 'vue'
-import type { SelectItem, TableColumn } from '@nuxt/ui'
+import type { DropdownMenuItem, SelectItem, TableColumn } from '@nuxt/ui'
 
 interface Cycle {
   _id: string
@@ -65,6 +65,8 @@ const selectedStatus = ref('all')
 const search = ref('')
 const page = ref(1)
 const limit = 25
+const scoreSort = ref<'' | 'asc' | 'desc'>('')
+const matchTypeFilter = ref('')
 const rowSelection = ref<Record<string, boolean>>({})
 const bulkLoading = ref(false)
 
@@ -76,7 +78,7 @@ const statusItems: SelectItem[] = [
   { label: 'Rejected', value: 'rejected' }
 ]
 
-watch([selectedCycleId, selectedStatus, search], () => {
+watch([selectedCycleId, selectedStatus, search, scoreSort, matchTypeFilter], () => {
   page.value = 1
   rowSelection.value = {}
   refresh()
@@ -90,13 +92,14 @@ const requestFetch = useRequestFetch()
 const { data, status, refresh } = useAsyncData<{
   results: HSPTResult[]
   total: number
+  matchTypes: string[]
   page: number
   limit: number
 }>(
   'hspt-results',
   () => {
     if (!selectedCycleId.value) {
-      return Promise.resolve({ results: [], total: 0, page: 1, limit })
+      return Promise.resolve({ results: [], total: 0, matchTypes: [], page: 1, limit })
     }
     const params = new URLSearchParams()
     params.set('cycleId', selectedCycleId.value)
@@ -109,11 +112,16 @@ const { data, status, refresh } = useAsyncData<{
     }
     const q = search.value.trim()
     if (q) params.set('q', q)
+    if (scoreSort.value) {
+      params.set('sort', 'matchScore')
+      params.set('order', scoreSort.value)
+    }
+    if (matchTypeFilter.value) params.set('matchType', matchTypeFilter.value)
     return requestFetch(`/api/hspt?${params.toString()}`)
   },
   {
-    default: () => ({ results: [], total: 0, page: 1, limit }),
-    watch: [selectedCycleId, selectedStatus, search, page]
+    default: () => ({ results: [], total: 0, matchTypes: [], page: 1, limit }),
+    watch: [selectedCycleId, selectedStatus, search, page, scoreSort, matchTypeFilter]
   }
 )
 
@@ -435,6 +443,27 @@ onBeforeUnmount(() => {
 })
 
 const UCheckbox = resolveComponent('UCheckbox')
+const UButton = resolveComponent('UButton')
+const UDropdownMenu = resolveComponent('UDropdownMenu')
+
+function cycleScoreSort() {
+  scoreSort.value = scoreSort.value === 'desc' ? 'asc' : scoreSort.value === 'asc' ? '' : 'desc'
+}
+
+const matchTypeItems = computed<DropdownMenuItem[]>(() => [
+  {
+    label: 'All match types',
+    type: 'checkbox',
+    checked: !matchTypeFilter.value,
+    onUpdateChecked: () => { matchTypeFilter.value = '' }
+  },
+  ...(data.value?.matchTypes || []).map(t => ({
+    label: t,
+    type: 'checkbox' as const,
+    checked: matchTypeFilter.value === t,
+    onUpdateChecked: () => { matchTypeFilter.value = t }
+  }))
+])
 const selectedCount = computed(() => Object.values(rowSelection.value).filter(Boolean).length)
 
 const selectColumn: TableColumn<HSPTResult> = {
@@ -461,7 +490,29 @@ const resultColumns: TableColumn<HSPTResult>[] = [
   { id: 'optCd', accessorKey: 'optCd', header: 'OptCd' },
   { id: 'batch', accessorKey: 'batch', header: 'Batch' },
   { id: 'overall', accessorFn: row => row.overall.toFixed(2), header: 'Overall' },
-  { id: 'match', header: 'Match', enableSorting: false },
+  {
+    id: 'match',
+    header: () => h('div', { class: 'flex items-center -mx-2.5' }, [
+      h(UButton, {
+        'color': 'neutral',
+        'variant': 'ghost',
+        'label': 'Match',
+        'icon': scoreSort.value === 'desc' ? 'i-lucide-arrow-down-wide-narrow' : scoreSort.value === 'asc' ? 'i-lucide-arrow-up-narrow-wide' : 'i-lucide-arrow-up-down',
+        'aria-label': 'Sort by match score',
+        'onClick': cycleScoreSort
+      }),
+      h(UDropdownMenu, { items: matchTypeItems.value }, {
+        default: () => h(UButton, {
+          'color': matchTypeFilter.value ? 'primary' : 'neutral',
+          'variant': 'ghost',
+          'icon': 'i-lucide-funnel',
+          'aria-label': 'Filter by match type',
+          'title': matchTypeFilter.value || 'Filter by match type'
+        })
+      })
+    ]),
+    enableSorting: false
+  },
   { id: 'status', accessorKey: 'status', header: 'Status' },
   { id: 'actions', header: 'Actions', enableSorting: false }
 ]
