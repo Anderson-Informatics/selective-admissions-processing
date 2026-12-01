@@ -160,6 +160,21 @@ describe('calculateGpaDocument', () => {
     expect(output.courses.every(c => c.gradePoints === 0)).toBe(true)
   })
 
+  it('treats missing grades as informational, not blocking', () => {
+    const courses: DocumentExtraction['courses'] = [
+      { name: 'Math', schoolYear: '2025-26', term: 'quarter', termLabel: 'Q2' } // course present, no mark
+    ]
+    const output = calculateGpaDocument({
+      extractions: [{ fileId: 'f1', extraction: baseExtraction(courses) }],
+      applicant: APPLICANT,
+      policy: policy()
+    })
+    const missing = output.issues.filter(i => i.code === 'GRADE_MISSING')
+    expect(missing.length).toBe(1)
+    expect(missing[0]!.severity).toBe('info')
+    expect(output.issues.some(i => i.code === 'GRADE_UNRECOGNIZED')).toBe(false)
+  })
+
   it('blocks on illegible or progress-report documents', () => {
     const output = calculateGpaDocument({
       extractions: [{ fileId: 'f1', extraction: baseExtraction([], { documentType: 'progress_report' }) }],
@@ -297,6 +312,11 @@ describe('inferGradeLevelFromName', () => {
 describe('inferTermFromLabel', () => {
   it('maps common period labels', () => {
     expect(inferTermFromLabel('Q2')).toBe('quarter')
+    expect(inferTermFromLabel('Q1B')).toBe('quarter')
+    expect(inferTermFromLabel('Q4B')).toBe('quarter')
+    expect(inferTermFromLabel('M1M')).toBe('quarter')
+    expect(inferTermFromLabel('M4M')).toBe('quarter')
+    expect(inferTermFromLabel('MP2')).toBe('quarter')
     expect(inferTermFromLabel('3rd Quarter')).toBe('quarter')
     expect(inferTermFromLabel('Sem 1')).toBe('semester')
     expect(inferTermFromLabel('Fall')).toBe('semester')
@@ -384,5 +404,178 @@ describe('extraction-noise resilience', () => {
       policy: policy({ rollupSubscores: false })
     })
     expect(output.courses.every(c => !c.subscoreOf && !c.synthesized)).toBe(true)
+  })
+})
+
+describe('numeric standards marks', () => {
+  it('converts 1-4 numeric marks and rolls standard rows up per quarter', () => {
+    // Standards-based card: 4 core subjects, each with graded standard rows
+    // marked once per quarter under Q1B/Q2B-style labels.
+    const courses: DocumentExtraction['courses'] = []
+    const subjects: Record<string, string[]> = {
+      'Mathematics': ['I can compute fluently with multi digit numbers', 'I can apply arithmetic to algebraic expressions'],
+      'Social Studies': ['Population and Migration', 'Culture'],
+      'ELA': ['Reading Informational Text', 'Writing', 'Language'],
+      'Science': ['Life Science', 'Earth Science']
+    }
+    for (const [subject, standards] of Object.entries(subjects)) {
+      for (const q of ['Q1B', 'Q2B']) {
+        for (const name of standards) {
+          courses.push({ name, subject, schoolYear: '2024-25', termLabel: q, gradeRaw: '4' })
+        }
+      }
+    }
+    const output = calculateGpaDocument({
+      extractions: [{ fileId: 'f', extraction: baseExtraction(courses) }],
+      applicant: APPLICANT,
+      policy: policy({ requiredSchoolYears: ['2024-25'], requiredCoverageYears: 0.5 })
+    })
+    const synthetics = output.courses.filter(c => c.synthesized)
+    expect(synthetics.length).toBe(8) // 4 subjects × 2 quarters
+    expect(synthetics.every(c => c.classification === 'core' && c.includeCore && c.includeTotal)).toBe(true)
+    expect(output.courses.filter(c => c.subscoreOf).length).toBe(18)
+    const core = output.results.find(r => r.scope === 'core')!
+    expect(core.value).toBeCloseTo(4.0)
+    expect(core.coverageYears).toBeCloseTo(0.5)
+    expect(output.issues.some(i => i.code === 'GRADE_PERCENTAGE')).toBe(false)
+    expect(output.issues.some(i => i.code === 'COURSE_AMBIGUOUS')).toBe(false)
+    expect(output.issues.some(i => i.code === 'TERM_UNKNOWN')).toBe(false)
+  })
+
+  it('still flags numeric grades outside the numeric marks map', () => {
+    const courses: DocumentExtraction['courses'] = [
+      { name: 'Math', schoolYear: '2025-26', term: 'annual', gradeRaw: '87' }
+    ]
+    const output = calculateGpaDocument({
+      extractions: [{ fileId: 'f', extraction: baseExtraction(courses) }],
+      applicant: APPLICANT,
+      policy: policy()
+    })
+    expect(output.issues.some(i => i.code === 'GRADE_PERCENTAGE')).toBe(true)
+  })
+
+  it('honors an empty numeric marks map when disabled', () => {
+    const courses: DocumentExtraction['courses'] = [
+      { name: 'Math', schoolYear: '2025-26', term: 'annual', gradeRaw: '3' }
+    ]
+    const output = calculateGpaDocument({
+      extractions: [{ fileId: 'f', extraction: baseExtraction(courses) }],
+      applicant: APPLICANT,
+      policy: policy({ numericGradePoints: false })
+    })
+    expect(output.courses[0]!.gradePoints).toBeUndefined()
+    expect(output.issues.some(i => i.code === 'GRADE_PERCENTAGE')).toBe(true)
+  })
+
+  it('excludes non-academic marked sections from every scope', () => {
+    const courses: DocumentExtraction['courses'] = [
+      { name: 'I complete homework', subject: 'Habits of Success', schoolYear: '2024-25', termLabel: 'Q1B', gradeRaw: '3' },
+      { name: 'I show respect', subject: 'Habits of Success', schoolYear: '2024-25', termLabel: 'Q1B', gradeRaw: '4' },
+      { name: 'Math', schoolYear: '2024-25', term: 'quarter', termLabel: 'Q1', gradeRaw: 'A' }
+    ]
+    const output = calculateGpaDocument({
+      extractions: [{ fileId: 'f', extraction: baseExtraction(courses) }],
+      applicant: APPLICANT,
+      policy: policy({ requiredSchoolYears: [] })
+    })
+    const synthetic = output.courses.find(c => c.synthesized)!
+    expect(synthetic.classification).toBe('excluded')
+    expect(synthetic.includeCore).toBe(false)
+    expect(synthetic.includeTotal).toBe(false)
+    expect(output.courses.filter(c => c.subscoreOf).length).toBe(2)
+    expect(output.issues.some(i => i.code === 'COURSE_AMBIGUOUS')).toBe(false)
+    const total = output.results.find(r => r.scope === 'total')!
+    expect(total.value).toBeCloseTo(4.0) // only the Math row counts
+  })
+
+  it('classifies a generically-labeled graded row by its section heading', () => {
+    // Growth-scale card: 'Academic' course-mark rows under '8th <subject>' headings
+    const courses: DocumentExtraction['courses'] = [
+      { name: 'Academic', subject: '8th Social Studies', schoolYear: '2026-27', termLabel: 'M1M', gradeRaw: 'B' },
+      { name: 'Academic', subject: '8th Math', schoolYear: '2026-27', termLabel: 'M1M', gradeRaw: 'A' },
+      { name: 'Academic', subject: '8th Science', schoolYear: '2026-27', termLabel: 'M1M', gradeRaw: 'B' },
+      { name: 'Academic', subject: '8th English Language Arts', schoolYear: '2026-27', termLabel: 'M1M', gradeRaw: 'B' },
+      { name: 'Academic', subject: 'Middle School Dance', schoolYear: '2026-27', termLabel: 'M1M', gradeRaw: 'A' }
+    ]
+    const output = calculateGpaDocument({
+      extractions: [{ fileId: 'f', extraction: baseExtraction(courses, { gradeLevel: '8' }) }],
+      applicant: APPLICANT,
+      policy: policy({ requiredSchoolYears: ['2026-27'], requiredCoverageYears: 0.25 })
+    })
+    const [social, math, science, ela, dance] = output.courses
+    expect(social!.coreArea).toBe('social')
+    expect(math!.coreArea).toBe('math')
+    expect(science!.coreArea).toBe('science')
+    expect(ela!.coreArea).toBe('ela')
+    expect(dance!.classification).toBe('noncore')
+    expect(output.courses.slice(0, 4).every(c => c.includeCore && c.includeTotal)).toBe(true)
+    const core = output.results.find(r => r.scope === 'core')!
+    expect(core.value).toBeCloseTo(3.25) // A,B,B,B → 4+3+3+3 / 4
+    expect(core.coverageYears).toBeCloseTo(0.25)
+    expect(output.issues.some(i => i.code === 'COURSE_AMBIGUOUS')).toBe(false)
+    expect(output.issues.some(i => i.code === 'TERM_UNKNOWN')).toBe(false)
+  })
+
+  it('shares a consistent document year and grade level across split-document uploads', () => {
+    // One report card split across two images: the header is only on page 1.
+    const courses: DocumentExtraction['courses'] = []
+    for (const name of ['Math', 'English', 'Science', 'Social Studies']) {
+      courses.push({ name, term: 'quarter', termLabel: 'Q1B', gradeRaw: 'A' })
+    }
+    const output = calculateGpaDocument({
+      extractions: [
+        { fileId: 'f1', extraction: baseExtraction([], { schoolYear: '24/25', gradeLevel: '6' }) },
+        { fileId: 'f2', extraction: baseExtraction(courses, { schoolYear: undefined, gradeLevel: undefined }) }
+      ],
+      applicant: APPLICANT,
+      policy: policy({ requiredSchoolYears: ['2024-25'], requiredCoverageYears: 0.25 })
+    })
+    expect(output.courses.every(c => c.schoolYear === '2024-25' && c.gradeLevel === 6)).toBe(true)
+    expect(output.issues.some(i => i.code === 'SCHOOL_YEAR_MISSING' && i.message.includes('2024-25'))).toBe(false)
+  })
+
+  it('does not share the year across files when documents disagree', () => {
+    const output = calculateGpaDocument({
+      extractions: [
+        { fileId: 'f1', extraction: baseExtraction([{ name: 'Math', term: 'quarter', termLabel: 'Q1', gradeRaw: 'A' }], { schoolYear: '2024-25' }) },
+        { fileId: 'f2', extraction: baseExtraction([{ name: 'English', term: 'quarter', termLabel: 'Q1', gradeRaw: 'A' }], { schoolYear: '2025-26' }) }
+      ],
+      applicant: APPLICANT,
+      policy: policy({ requiredSchoolYears: [] })
+    })
+    // Each row keeps its own file's year; no year bleeds across documents.
+    expect(output.courses[0]!.schoolYear).toBe('2024-25')
+    expect(output.courses[1]!.schoolYear).toBe('2025-26')
+  })
+
+  it('inherits document-level school year and grade level onto rows missing them', () => {
+    const courses: DocumentExtraction['courses'] = []
+    for (const name of ['Math', 'English', 'Science', 'Social Studies']) {
+      courses.push({ name, term: 'quarter', termLabel: 'Q1B', gradeRaw: 'A' })
+    }
+    const output = calculateGpaDocument({
+      extractions: [{ fileId: 'f', extraction: baseExtraction(courses, { schoolYear: '24/25', gradeLevel: '6' }) }],
+      applicant: APPLICANT,
+      policy: policy({ requiredSchoolYears: ['2024-25'], requiredCoverageYears: 0.25 })
+    })
+    expect(output.courses.every(c => c.schoolYear === '2024-25' && c.gradeLevel === 6)).toBe(true)
+    expect(output.issues.some(i => i.code === 'SCHOOL_YEAR_MISSING' && i.message.includes('2024-25'))).toBe(false)
+  })
+
+  it('does not dedupe identical standard text reported under different subjects', () => {
+    const courses: DocumentExtraction['courses'] = []
+    for (const subject of ['Art', 'Music']) {
+      for (const name of ['I can actively engage in learning activities', 'I can show respect']) {
+        courses.push({ name, subject, schoolYear: '2024-25', termLabel: 'Q1B', gradeRaw: '3' })
+      }
+    }
+    const output = calculateGpaDocument({
+      extractions: [{ fileId: 'f', extraction: baseExtraction(courses) }],
+      applicant: APPLICANT,
+      policy: policy({ requiredSchoolYears: [] })
+    })
+    expect(output.courses.every(c => !c.duplicate)).toBe(true)
+    expect(output.courses.filter(c => c.synthesized).length).toBe(2) // one per subject
+    expect(output.issues.some(i => i.code === 'DUPLICATE_CONFLICT')).toBe(false)
   })
 })

@@ -49,15 +49,28 @@ export function matchStudentName(documentName: string | undefined, applicant: Ap
   return 'mismatch'
 }
 
-const LETTER_RE = /^([a-f])\s*([+-]?)$/i
+/** Parses a document-level grade-level string ('6', '6th Grade') to a number. */
+function parseDocGradeLevel(value: unknown): number | undefined {
+  const match = String(value ?? '').match(/\b(\d{1,2})\b/)
+  if (!match) return undefined
+  const n = Number(match[1])
+  return n >= 1 && n <= 12 ? n : undefined
+}
 
-function courseLetter(row: { gradeLetter?: string, gradeRaw?: string }, policy: GpaDocumentsPolicy): { letter?: string, modifier?: string, issue?: string } {
+const LETTER_RE = /^([a-f])\s*([+-]?)$/i
+const NUMBER_RE = /^\d+(\.\d+)?$/
+
+function courseGrade(row: { gradeLetter?: string, gradeRaw?: string }, policy: GpaDocumentsPolicy): { letter?: string, modifier?: string, points?: number, issue?: string } {
   const candidates = [row.gradeLetter, row.gradeRaw]
   for (const candidate of candidates) {
-    const match = LETTER_RE.exec(String(candidate ?? '').trim())
+    const value = String(candidate ?? '').trim()
+    const match = LETTER_RE.exec(value)
     if (match) {
       if (match[2] && !policy.plusMinusEnabled) return { issue: 'scale' } // +/- scale requires review unless enabled
       return { letter: match[1]!.toLowerCase(), modifier: match[2] || undefined }
+    }
+    if (NUMBER_RE.test(value) && policy.numericGradePoints[value] != null) {
+      return { points: policy.numericGradePoints[value] } // standards-based numeric mark (e.g. 1–4 scale)
     }
   }
   const raw = String(row.gradeRaw ?? '').trim()
@@ -108,9 +121,17 @@ export function calculateGpaDocument(input: CalculationInput): CalculationOutput
       issues.push(issue('PROGRESS_REPORT', 'blocking', 'extraction', `Document is a progress report, which is not acceptable grade evidence (file ${fileId})`, { fileId }))
     }
     for (const g of extraction.printedGpas) {
-      printedGpas.push({ label: g.label, value: g.value, scale: g.scale ?? undefined, weighted: g.weighted ?? undefined, schoolYear: normalizeSchoolYear(g.schoolYear), fileId, page: g.page ?? undefined })
+      printedGpas.push({ label: g.label, value: g.value, scale: g.scale ?? undefined, weighted: g.weighted ?? undefined, schoolYear: normalizeSchoolYear(g.schoolYear ?? extraction.schoolYear), fileId, page: g.page ?? undefined })
     }
   }
+
+  // Multi-page documents split across uploads: a headerless page's extraction has
+  // no year/level. When every document-level value agrees, rows anywhere may fall
+  // back to it; conflicting values mean distinct documents and no safe fallback.
+  const docYears = new Set(input.extractions.map(e => normalizeSchoolYear(e.extraction.schoolYear)).filter((y): y is string => !!y))
+  const sharedSchoolYear = docYears.size === 1 ? [...docYears][0] : undefined
+  const docLevels = new Set(input.extractions.map(e => parseDocGradeLevel(e.extraction.gradeLevel)).filter((g): g is number => g != null))
+  const sharedGradeLevel = docLevels.size === 1 ? [...docLevels][0] : undefined
 
   const nameCheck = matchStudentName(studentName, input.applicant)
   if (nameCheck === 'missing') issues.push(issue('NAME_MISSING', 'blocking', 'identity', 'No student name was visible on the documents'))
@@ -120,6 +141,7 @@ export function calculateGpaDocument(input: CalculationInput): CalculationOutput
   if (!gradeLevel) issues.push(issue('GRADE_LEVEL_MISSING', 'blocking', 'identity', 'No grade level was visible on the documents'))
 
   // Course rows → typed rows with classification, letter, weight
+  const ambiguousCourses: GpaCourseRow[] = []
   for (const { fileId, extraction } of input.extractions) {
     for (const row of extraction.courses) {
       const normalizedName = normalizeCourseName(row.name)
@@ -127,10 +149,10 @@ export function calculateGpaDocument(input: CalculationInput): CalculationOutput
         name: row.name,
         normalizedName,
         subject: row.subject || undefined,
-        schoolYear: normalizeSchoolYear(row.schoolYear),
+        schoolYear: normalizeSchoolYear(row.schoolYear ?? extraction.schoolYear) ?? sharedSchoolYear,
         term: (row.term && row.term !== 'other' ? row.term : inferTermFromLabel(row.termLabel)) || row.term || 'other',
         termLabel: row.termLabel || undefined,
-        gradeLevel: row.gradeLevel ?? inferGradeLevelFromName(row.name, input.policy.gradeLevelStems, input.policy.gradeLevelDenyStems),
+        gradeLevel: row.gradeLevel ?? parseDocGradeLevel(extraction.gradeLevel) ?? sharedGradeLevel ?? inferGradeLevelFromName(row.name, input.policy.gradeLevelStems, input.policy.gradeLevelDenyStems),
         gradeRaw: row.gradeRaw || undefined,
         gradeLetter: row.gradeLetter || undefined,
         credits: row.credits ?? undefined,
@@ -145,17 +167,36 @@ export function calculateGpaDocument(input: CalculationInput): CalculationOutput
       } else if (mapped === 'noncore') {
         course.classification = 'noncore'
         course.excludeReason = 'Non-core subject'
+      } else if (mapped === 'excluded') {
+        course.classification = 'excluded'
+        course.excludeReason = 'Non-academic mark'
       } else {
         course.coreArea = mapped
         course.classification = 'core'
       }
-      const { letter, modifier, issue: letterIssue } = courseLetter(row, input.policy)
+      // Generic labels ("Academic", "Course Marks") never map — but the section
+      // heading does. Fall back to the subject's class before calling it ambiguous.
+      if (course.classification === 'ambiguous' && course.subject) {
+        const subjectArea = classifyCourseName(normalizeCourseName(course.subject), input.policy.coreCourseMap)
+        if (subjectArea !== 'ambiguous') {
+          if (subjectArea === 'noncore' || subjectArea === 'excluded') {
+            course.classification = subjectArea
+            course.excludeReason = subjectArea === 'noncore' ? 'Non-core subject' : 'Non-academic mark'
+          } else {
+            course.coreArea = subjectArea
+            course.classification = 'core'
+          }
+        }
+      }
+      const { letter, modifier, points, issue: letterIssue } = courseGrade(row, input.policy)
       if (letter) {
         course.gradeLetter = `${letter.toUpperCase()}${modifier || ''}`
         course.gradePoints = gradePointsFor(letter, modifier, input.policy)
+      } else if (points != null) {
+        course.gradePoints = points
       } else {
-        const severity = letterIssue === 'scale' || letterIssue === 'percentage' ? 'warning' : 'blocking'
-        const code = letterIssue === 'percentage' ? 'GRADE_PERCENTAGE' : letterIssue === 'scale' ? 'GRADE_PLUS_MINUS' : 'GRADE_UNRECOGNIZED'
+        const severity = letterIssue === 'missing' ? 'info' : letterIssue === 'scale' || letterIssue === 'percentage' ? 'warning' : 'blocking'
+        const code = letterIssue === 'missing' ? 'GRADE_MISSING' : letterIssue === 'percentage' ? 'GRADE_PERCENTAGE' : letterIssue === 'scale' ? 'GRADE_PLUS_MINUS' : 'GRADE_UNRECOGNIZED'
         issues.push(issue(code, severity, 'grades', `Course "${row.name}" has a ${letterIssue} grade ("${row.gradeRaw ?? row.gradeLetter ?? ''}") requiring review`, { fileId, scope: 'both' }))
         course.excludeReason ||= `Grade requires review (${letterIssue})`
       }
@@ -165,10 +206,10 @@ export function calculateGpaDocument(input: CalculationInput): CalculationOutput
       }
       course.weight = (typeof row.credits === 'number' && row.credits > 0 ? row.credits : 1) * termWeight
       if (course.classification === 'core' && course.gradePoints != null) course.includeCore = true
-      if (course.classification !== 'ambiguous' && course.gradePoints != null) course.includeTotal = true
+      if ((course.classification === 'core' || course.classification === 'noncore') && course.gradePoints != null) course.includeTotal = true
       if (course.classification === 'ambiguous') {
-        issues.push(issue('COURSE_AMBIGUOUS', 'warning', 'classification', `Course "${row.name}" is not mapped to a core area or approved non-core subject`, { fileId, scope: 'core' }))
         course.excludeReason = 'Unmapped course'
+        ambiguousCourses.push(course) // issue deferred: sub-rows that roll up are classified by their subject
       }
       courses.push(course)
     }
@@ -177,7 +218,7 @@ export function calculateGpaDocument(input: CalculationInput): CalculationOutput
   // Dedupe identical course+period rows; conflicting grades flag review.
   const seen = new Map<string, GpaCourseRow>()
   for (const course of courses) {
-    const key = `${course.normalizedName}|${course.schoolYear}|${course.term}|${course.termLabel}|${course.gradeLevel}`
+    const key = `${course.normalizedName}|${normalizeCourseName(course.subject)}|${course.schoolYear}|${course.term}|${course.termLabel}|${course.gradeLevel}`
     const existing = seen.get(key)
     if (!existing) {
       seen.set(key, course)
@@ -255,13 +296,16 @@ export function calculateGpaDocument(input: CalculationInput): CalculationOutput
         synthetic.classification = 'core'
         synthetic.includeCore = true
         synthetic.includeTotal = true
-      } else if (subjectArea && subjectArea !== 'ambiguous' && subjectArea !== 'noncore') {
+      } else if (subjectArea === 'noncore') {
+        synthetic.classification = 'noncore'
+        synthetic.includeTotal = true
+      } else if (subjectArea === 'excluded') {
+        synthetic.classification = 'excluded'
+        synthetic.excludeReason = 'Non-academic mark'
+      } else if (subjectArea && subjectArea !== 'ambiguous') {
         synthetic.coreArea = subjectArea
         synthetic.classification = 'core'
         synthetic.includeCore = true
-        synthetic.includeTotal = true
-      } else if (subjectArea === 'noncore') {
-        synthetic.classification = 'noncore'
         synthetic.includeTotal = true
       } else {
         synthetic.classification = 'ambiguous'
@@ -270,6 +314,13 @@ export function calculateGpaDocument(input: CalculationInput): CalculationOutput
       }
       courses.push(synthetic)
     }
+  }
+
+  // Ambiguity review: rows that never rolled up keep their own warning; rolled-up
+  // sub-rows were classified by their subject heading instead.
+  for (const course of ambiguousCourses) {
+    if (course.subscoreOf) continue
+    issues.push(issue('COURSE_AMBIGUOUS', 'warning', 'classification', `Course "${course.name}" is not mapped to a core area or approved non-core subject`, { fileId: course.fileId, scope: 'core' }))
   }
 
   // Coverage: group core rows by period; a period counts when it includes the

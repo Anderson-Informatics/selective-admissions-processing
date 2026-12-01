@@ -155,9 +155,10 @@ const GPA_COURSE_AREA_ITEMS: SelectItem[] = [
   { label: 'Math', value: 'math' },
   { label: 'Science', value: 'science' },
   { label: 'Social studies', value: 'social' },
-  { label: 'Non-core', value: 'noncore' }
+  { label: 'Non-core', value: 'noncore' },
+  { label: 'Excluded (non-academic)', value: 'excluded' }
 ]
-const GPA_AREA_LABELS: Record<string, string> = { ela: 'ELA', math: 'Math', science: 'Science', social: 'Social studies', noncore: 'Non-core' }
+const GPA_AREA_LABELS: Record<string, string> = { ela: 'ELA', math: 'Math', science: 'Science', social: 'Social studies', noncore: 'Non-core', excluded: 'Excluded' }
 const gpaCourseMapRows = ref<{ name: string, area: string }[]>([])
 watch(gpaCourseMapRows, (rows) => {
   const map: Record<string, string> = {}
@@ -296,12 +297,17 @@ function updateDraft(value: RoutingConfig) {
 
 async function publishDraft() {
   if (!application.value) return
+  if (duplicateGpaStatusLabels.value.length) {
+    toast.add({ title: 'Each GPA status must use a different label', color: 'error' })
+    return
+  }
   publishing.value = true
   try {
     await flushDraftSaves()
+    await apiRequest(`/api/applications/${application.value._id}`, { method: 'PUT', body: applicationSettingsBody() })
     const result = await $fetch<{ stages: ReviewStage[] }>(`/api/applications/${application.value._id}/routing-publish`, { method: 'POST' })
     state.stages = result.stages.map(stage => ({ ...stage, routingDraft: stage.routingDraft || stage.routing }))
-    toast.add({ title: 'Routing configuration published', color: 'success' })
+    toast.add({ title: 'Configuration published', color: 'success' })
   } catch (error: unknown) {
     const message = (error as { data?: { statusMessage?: string } }).data?.statusMessage || (error instanceof Error ? error.message : 'Failed to publish routing configuration')
     toast.add({ title: message, color: 'error' })
@@ -501,6 +507,11 @@ function removeRound(index: number) {
   })
 }
 
+function applicationSettingsBody() {
+  const app = application.value!
+  return { name: state.name, type: state.type, active: state.active, rounds: state.rounds, projectId: app.projectId, initialFormId: app.initialFormId, scoring: state.scoring, decisionScoring: decisionScoring.value, placementPathway: state.placementPathway === 'none' ? null : state.placementPathway, stages: state.stages }
+}
+
 async function saveApplicationMetadata() {
   if (!application.value) return
   if (duplicateGpaStatusLabels.value.length) {
@@ -510,10 +521,7 @@ async function saveApplicationMetadata() {
   loading.value = true
   try {
     await flushDraftSaves()
-    await apiRequest(`/api/applications/${application.value._id}`, {
-      method: 'PUT',
-      body: { name: state.name, type: state.type, active: state.active, rounds: state.rounds, projectId: application.value.projectId, initialFormId: application.value.initialFormId, scoring: state.scoring, decisionScoring: decisionScoring.value, placementPathway: state.placementPathway === 'none' ? null : state.placementPathway, stages: state.stages }
-    })
+    await apiRequest(`/api/applications/${application.value._id}`, { method: 'PUT', body: applicationSettingsBody() })
     toast.add({ title: 'Application settings saved', color: 'success' })
   } catch (error: unknown) {
     const message = (error as { data?: { statusMessage?: string } }).data?.statusMessage || 'Failed to save application settings'

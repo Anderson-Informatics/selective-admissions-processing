@@ -536,7 +536,7 @@ function scopeLabel(row: CandidateRow) {
 
           <section>
             <h3 class="font-semibold mb-2">
-              Course rows ({{ detail.run.courses?.length || 0 }})
+              Counted course rows ({{ detail.run.courses?.filter(c => c.includeTotal).length || 0 }})
             </h3>
             <table class="w-full text-xs border-collapse">
               <thead>
@@ -545,6 +545,74 @@ function scopeLabel(row: CandidateRow) {
                     Course
                   </th><th class="p-1">
                     Year
+                  </th><th class="p-1">
+                    Lvl
+                  </th><th class="p-1">
+                    Term
+                  </th><th class="p-1">
+                    Grade
+                  </th><th class="p-1">
+                    Pts
+                  </th><th class="p-1">
+                    Wt
+                  </th><th class="p-1">
+                    Class
+                  </th><th class="p-1">
+                    Core
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  v-for="(c, i) in detail.run.courses?.filter(c => c.includeTotal)"
+                  :key="i"
+                  class="border-t"
+                >
+                  <td class="p-1">
+                    {{ c.name }}
+                  </td>
+                  <td class="p-1">
+                    {{ c.schoolYear || '—' }}
+                  </td>
+                  <td class="p-1">
+                    {{ c.gradeLevel ?? '—' }}
+                  </td>
+                  <td class="p-1">
+                    {{ c.termLabel || c.term || '—' }}
+                  </td>
+                  <td class="p-1">
+                    {{ c.gradeLetter || c.gradeRaw || '—' }}
+                  </td>
+                  <td class="p-1">
+                    {{ c.gradePoints ?? '—' }}
+                  </td>
+                  <td class="p-1">
+                    {{ typeof c.weight === 'number' ? c.weight.toFixed(2) : '—' }}
+                  </td>
+                  <td class="p-1">
+                    {{ c.classification || '—' }}
+                  </td>
+                  <td class="p-1">
+                    {{ c.includeCore ? 'Yes' : 'No' }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
+
+          <section>
+            <h3 class="font-semibold mb-2">
+              All extracted course rows ({{ detail.run.courses?.length || 0 }})
+            </h3>
+            <table class="w-full text-xs border-collapse">
+              <thead>
+                <tr class="text-left text-muted">
+                  <th class="p-1">
+                    Course
+                  </th><th class="p-1">
+                    Year
+                  </th><th class="p-1">
+                    Lvl
                   </th><th class="p-1">
                     Term
                   </th><th class="p-1">
@@ -571,6 +639,9 @@ function scopeLabel(row: CandidateRow) {
                   </td>
                   <td class="p-1">
                     {{ c.schoolYear || '—' }}
+                  </td>
+                  <td class="p-1">
+                    {{ c.gradeLevel ?? '—' }}
                   </td>
                   <td class="p-1">
                     {{ c.termLabel || c.term || '—' }}

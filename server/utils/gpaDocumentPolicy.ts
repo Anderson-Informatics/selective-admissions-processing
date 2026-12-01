@@ -7,6 +7,8 @@
 // ---------------------------------------------------------------------------
 
 export type CoreArea = 'ela' | 'math' | 'science' | 'social'
+/** 'excluded' rows carry marks but are non-academic (conduct/effort): kept as evidence, counted in no scope. */
+export type CourseClass = CoreArea | 'noncore' | 'excluded'
 
 export interface GpaDocumentsPolicy {
   enabled: boolean
@@ -24,10 +26,12 @@ export interface GpaDocumentsPolicy {
   /** Round keys where grades from `currentSchoolYear` are required (else optional). */
   currentSchoolYear?: string
   currentYearRequiredRounds: string[]
-  /** Normalized course name → core area or 'noncore'. Unmapped names are ambiguous → review. */
-  coreCourseMap: Record<string, CoreArea | 'noncore'>
+  /** Normalized course name → core area, 'noncore', or 'excluded'. Unmapped names are ambiguous → review. */
+  coreCourseMap: Record<string, CourseClass>
   /** Letter grade → points (unweighted 4.0 profile). */
   gradePoints: Record<string, number>
+  /** Bare numeric mark → points, for standards-based scales (1–4). Numbers not in the map still flag for review. */
+  numericGradePoints: Record<string, number>
   /** Subject stems whose trailing digit denotes a grade level (ELA 7 → 7). */
   gradeLevelStems: string[]
   /** Leveled-course subjects whose digits are course sequence, not grade (Algebra 1). */
@@ -55,7 +59,11 @@ export const DEFAULT_GRADE_POINTS: Record<string, number> = {
   a: 4, b: 3, c: 2, d: 1, f: 0
 }
 
-export const DEFAULT_CORE_COURSE_MAP: Record<string, CoreArea | 'noncore'> = {
+export const DEFAULT_NUMERIC_GRADE_POINTS: Record<string, number> = {
+  1: 1, 2: 2, 3: 3, 4: 4
+}
+
+export const DEFAULT_CORE_COURSE_MAP: Record<string, CourseClass> = {
   // English/Language Arts
   'english': 'ela', 'english language arts': 'ela', 'ela': 'ela', 'language arts': 'ela',
   'reading': 'ela', 'writing': 'ela', 'literature': 'ela', 'english language': 'ela',
@@ -81,10 +89,15 @@ export const DEFAULT_CORE_COURSE_MAP: Record<string, CoreArea | 'noncore'> = {
   'modern history': 'social', 'african american history': 'social', 'psychology': 'social',
   // Explicit noncore defaults (kept so common rows don't churn review)
   'physical education': 'noncore', 'pe': 'noncore', 'gym': 'noncore', 'health': 'noncore',
-  'art': 'noncore', 'music': 'noncore', 'band': 'noncore', 'choir': 'noncore', 'orchestra': 'noncore',
+  'health and pe': 'noncore', 'health pe': 'noncore',
+  'art': 'noncore', 'music': 'noncore', 'band': 'noncore', 'choir': 'noncore', 'orchestra': 'noncore', 'dance': 'noncore',
   'spanish': 'noncore', 'french': 'noncore', 'world language': 'noncore',
-  'advisory': 'noncore', 'homeroom': 'noncore', 'conduct': 'noncore', 'attendance': 'noncore',
-  'technology': 'noncore', 'computer science': 'noncore', 'stem': 'noncore'
+  'advisory': 'noncore', 'homeroom': 'noncore', 'attendance': 'noncore',
+  'technology': 'noncore', 'computer science': 'noncore', 'stem': 'noncore',
+  // Non-academic marked sections (conduct/effort/SEL) — evidence only, never counted
+  'habits of success': 'excluded', 'social emotional learning': 'excluded',
+  'work skills': 'excluded', 'social skills': 'excluded', 'conduct': 'excluded',
+  'citizenship': 'excluded', 'effort': 'excluded', 'behavior': 'excluded', 'behaviour': 'excluded'
 }
 
 export const DEFAULT_PARTIAL_MULTIPLIER_MAP: Record<string, number> = {
@@ -160,7 +173,7 @@ export function normalizeSchoolYear(value: unknown): string | undefined {
 export function inferTermFromLabel(termLabel: unknown): 'annual' | 'semester' | 'trimester' | 'quarter' | undefined {
   const s = String(termLabel ?? '').toLowerCase()
   if (!s) return undefined
-  if (/\bq[1-4]\b|\bqtr\b|quarter|\b[1-4](?:st|nd|rd|th)\s*q/.test(s)) return 'quarter'
+  if (/\bq[1-4][a-z]?\b|\bqtr\b|quarter|\b[1-4](?:st|nd|rd|th)\s*q|\bm[1-4]m\b|\bmp[1-4]\b|\bmarking\s*period\b/.test(s)) return 'quarter'
   if (/\btri\b|trimester|\bt[1-3]\b/.test(s)) return 'trimester'
   if (/\bsem\b|semester|\bs[12]\b|\bfall\b|\bspring\b|\bwinter\b/.test(s)) return 'semester'
   if (/\b(year|annual|final|yr|cum)\b/.test(s)) return 'annual'
@@ -199,13 +212,13 @@ export function inferGradeLevelFromName(name: unknown, stems: string[] = DEFAULT
  * ones ('computer science' beats 'science'); ties across different areas are
  * ambiguous and flagged for review.
  */
-export function classifyCourseName(normalizedName: string, map: Record<string, CoreArea | 'noncore'>): CoreArea | 'noncore' | 'ambiguous' {
+export function classifyCourseName(normalizedName: string, map: Record<string, CourseClass>): CourseClass | 'ambiguous' {
   const name = ` ${normalizedName} `
   const entries = Object.entries(map)
     .filter(([key]) => key)
     .sort((a, b) => (b[0].split(' ').length - a[0].split(' ').length) || (b[0].length - a[0].length))
   const topLen = (key: string) => key.split(' ').length
-  let best: { area: CoreArea | 'noncore', words: number } | undefined
+  let best: { area: CourseClass, words: number } | undefined
   const tiedAreas = new Set<string>()
   for (const [key, area] of entries) {
     if (best && topLen(key) < best.words) break
@@ -236,8 +249,11 @@ export function normalizeGpaDocumentsPolicy(raw: unknown): GpaDocumentsPolicy {
     requiredSchoolYears: strings(config.requiredSchoolYears),
     currentSchoolYear: typeof config.currentSchoolYear === 'string' && config.currentSchoolYear.trim() ? config.currentSchoolYear.trim() : undefined,
     currentYearRequiredRounds: strings(config.currentYearRequiredRounds),
-    coreCourseMap: { ...DEFAULT_CORE_COURSE_MAP, ...Object.fromEntries(Object.entries(coreCourseMap).map(([k, v]) => [normalizeCourseName(k), v as CoreArea | 'noncore'])) },
+    coreCourseMap: { ...DEFAULT_CORE_COURSE_MAP, ...Object.fromEntries(Object.entries(coreCourseMap).map(([k, v]) => [normalizeCourseName(k), v as CourseClass])) },
     gradePoints: { ...DEFAULT_GRADE_POINTS, ...Object.fromEntries(Object.entries(gradePoints).map(([k, v]) => [k.trim().toLowerCase(), Number(v)])) },
+    numericGradePoints: config.numericGradePoints === false
+      ? {}
+      : { ...DEFAULT_NUMERIC_GRADE_POINTS, ...Object.fromEntries(Object.entries((config.numericGradePoints && typeof config.numericGradePoints === 'object' ? config.numericGradePoints : {}) as Record<string, unknown>).map(([k, v]) => [k.trim(), Number(v)]).filter(([k, v]) => k && Number.isFinite(v))) },
     gradeLevelStems: [...DEFAULT_GRADE_LEVEL_STEMS, ...strings(config.gradeLevelStems)],
     gradeLevelDenyStems: [...DEFAULT_GRADE_LEVEL_DENY_STEMS, ...strings(config.gradeLevelDenyStems)],
     plusMinusEnabled: config.plusMinusEnabled === true,

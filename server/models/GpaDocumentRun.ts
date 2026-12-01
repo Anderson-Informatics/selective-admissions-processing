@@ -36,7 +36,7 @@ export interface GpaCourseRow {
   credits?: number
   weight?: number
   coreArea?: 'ela' | 'math' | 'science' | 'social' | null
-  classification?: 'core' | 'noncore' | 'ambiguous'
+  classification?: 'core' | 'noncore' | 'ambiguous' | 'excluded'
   includeCore: boolean
   includeTotal: boolean
   excludeReason?: string
@@ -133,7 +133,7 @@ const courseSchema = new Schema<GpaCourseRow>({
   credits: Number,
   weight: Number,
   coreArea: { type: String, enum: ['ela', 'math', 'science', 'social', null] },
-  classification: { type: String, enum: ['core', 'noncore', 'ambiguous'] },
+  classification: { type: String, enum: ['core', 'noncore', 'ambiguous', 'excluded'] },
   includeCore: Boolean,
   includeTotal: Boolean,
   excludeReason: String,
