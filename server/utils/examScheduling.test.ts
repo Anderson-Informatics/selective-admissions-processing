@@ -345,9 +345,11 @@ describe('resolveSessionDate', () => {
     expect([date.getFullYear(), date.getMonth(), date.getDate()]).toEqual([2027, 0, 10])
   })
 
-  it('extracts a season year from a cycle year string', () => {
-    expect(examSeasonYear('2026')).toBe(2026)
-    expect(examSeasonYear('Fall 2026')).toBe(2026)
+  it('maps academic-year cycle labels to the preceding fall exam season', () => {
+    // Cycle "2027-2028" enrolls students in fall 2027; exams run Nov 2026–spring 2027.
+    expect(examSeasonYear('2027-2028')).toBe(2026)
+    expect(examSeasonYear('2026-2027')).toBe(2025)
+    expect(examSeasonYear('2026')).toBe(2025)
     expect(examSeasonYear(undefined)).toBeUndefined()
     expect(examSeasonYear('')).toBeUndefined()
   })

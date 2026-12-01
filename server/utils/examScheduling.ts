@@ -516,10 +516,14 @@ function detroitToday(now: Date): Date {
   return new Date(get('year'), get('month') - 1, get('day'))
 }
 
-/** Parses a 4-digit year out of a cycle's `year` string ("2026" → 2026). */
+/**
+ * Returns the calendar year in which a cycle's fall HSPT sessions run.
+ * `Cycle.year` is the academic year students enroll in ("2027-2028"), while
+ * exams run the preceding fall/winter — so "2027-2028" → 2026.
+ */
 export function examSeasonYear(year?: unknown): number | undefined {
   const match = /\b(\d{4})\b/.exec(String(year ?? ''))
-  return match ? Number(match[1]) : undefined
+  return match ? Number(match[1]) - 1 : undefined
 }
 
 /**
