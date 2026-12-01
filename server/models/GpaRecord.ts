@@ -28,7 +28,7 @@ export interface DpscdGpa {
   extra?: Record<string, unknown>
 }
 
-export interface OptInGpa {
+export interface OptInGpaEntry {
   studentName: string
   firstName: string
   lastName: string
@@ -38,9 +38,16 @@ export interface OptInGpa {
   termsEnrolled?: number
   cumulativeGpa?: number
   schoolName: string
+  schoolKey?: string
   sourceFile: string
   uploadId?: string
   importedAt?: Date
+}
+
+export interface OptInGpa extends OptInGpaEntry {
+  entries?: OptInGpaEntry[]
+  schoolNames?: string[]
+  multipleSchools?: boolean
 }
 
 export interface GpaRecord {
@@ -64,6 +71,22 @@ const snapshotSchema = new Schema<DpscdSnapshot>({
   quartersAvailable: Number,
   gpaStatus: String,
   quartersByGrade: { type: Schema.Types.Mixed }
+}, { _id: false })
+
+const optInEntrySchema = new Schema<OptInGpaEntry>({
+  studentName: String,
+  firstName: String,
+  lastName: String,
+  dob: Date,
+  enrolledMinTerms: String,
+  enrolledMinTermsFlag: Boolean,
+  termsEnrolled: Number,
+  cumulativeGpa: Number,
+  schoolName: String,
+  schoolKey: String,
+  sourceFile: String,
+  uploadId: String,
+  importedAt: Date
 }, { _id: false })
 
 const gpaRecordSchema = new Schema<GpaRecord>({
@@ -100,9 +123,13 @@ const gpaRecordSchema = new Schema<GpaRecord>({
     termsEnrolled: Number,
     cumulativeGpa: Number,
     schoolName: String,
+    schoolKey: String,
     sourceFile: String,
     uploadId: String,
-    importedAt: Date
+    importedAt: Date,
+    entries: [optInEntrySchema],
+    schoolNames: [String],
+    multipleSchools: Boolean
   },
   resolvedCumulativeGpa: Number,
   resolvedSource: String,

@@ -32,6 +32,15 @@ export const EXAM_GROUP_DEFS: ExamGroupDef[] = [
   { key: 'H', name: 'Exam H — Overflow (Performing Arts)', examLetter: 'H', entrance: 'Performing Arts', arrivalTime: '11:20 a.m.', overflow: true }
 ]
 
+export const HSPT_TAKEN_LABEL_NAME = 'HSPT Taken'
+export const RESCHEDULE_LABEL_NAME = '00-Reschedule Exam'
+
+/** Finds a label's externalId by name (trimmed, case-insensitive). */
+export function labelIdByName(labels: LabelInfo[], name: string): string | undefined {
+  const needle = name.trim().toLowerCase()
+  return labels.find(label => label.name.trim().toLowerCase() === needle)?.externalId
+}
+
 export const DEFAULT_COLOR_LABELS: Record<'green' | 'blue' | 'white' | 'red', string> = {
   green: '00-Green',
   blue: '00-Blue',
@@ -254,6 +263,8 @@ export interface ExamMemberDetail {
   completionBlocked: boolean
   reviewNeeded: boolean
   missingRequiredReviews: string[]
+  /** Carries the "00-Reschedule Exam" label; assigned to the last slot (Exam G, overflow Exam H). */
+  rescheduled?: boolean
 }
 
 export function assessExamMember(
@@ -385,6 +396,8 @@ export function assignGroups(input: {
 
   const memberDetails: Record<string, ExamMemberDetail> = {}
   const unassignedIds: string[] = []
+  const rescheduleLabelId = labelIdByName(input.labels, RESCHEDULE_LABEL_NAME)
+  const rescheduleIds: string[] = []
   for (const submission of members) {
     const { specialGroup: special, ...detail } = assessExamMember(submission, input.reviewsBySubmission.get(submission.submissionId) || [], config, input.stages, input.labels)
     memberDetails[submission.submissionId] = detail
@@ -401,6 +414,11 @@ export function assignGroups(input: {
       assign(submission.submissionId, special)
       continue
     }
+    if (rescheduleLabelId && submission.labelIds?.includes(rescheduleLabelId)) {
+      detail.rescheduled = true
+      rescheduleIds.push(submission.submissionId)
+      continue
+    }
     const labelNames = (submission.labelIds || []).map(id => labelNameById.get(id) || '').filter(Boolean)
     const pre = detectPreAssignment(labelNames, config)
     if (pre.groupKey) {
@@ -409,6 +427,23 @@ export function assignGroups(input: {
       if (pre.letter) diagnostics.push(`${submission.submissionId}: has Exam ${pre.letter} label but no 00-Green/00-Blue label; returned to pool`)
       pool.push(submission)
     }
+  }
+
+  // Rescheduled students take the last slot of the day: Exam G until its max, then Exam H.
+  const overflowDef = EXAM_GROUP_DEFS.find(def => def.overflow)!
+  const rescheduleGroupKey = 'G'
+  const rescheduleMax = config.groups[rescheduleGroupKey]?.max ?? 0
+  let rescheduledToOverflow = 0
+  for (const submissionId of rescheduleIds) {
+    if (groups[rescheduleGroupKey]!.length < rescheduleMax) assign(submissionId, rescheduleGroupKey)
+    else {
+      assign(submissionId, overflowDef.key)
+      rescheduledToOverflow += 1
+    }
+  }
+  if (rescheduleIds.length) {
+    diagnostics.push(`${rescheduleIds.length} rescheduled submission(s) assigned to ${EXAM_GROUP_DEFS.find(def => def.key === rescheduleGroupKey)?.name}`
+      + (rescheduledToOverflow ? `; ${rescheduledToOverflow} overflowed to ${overflowDef.name}` : ''))
   }
 
   // Randomize the pool, fill each schedulable group to its min in order, then balance evenly to max.
@@ -437,11 +472,13 @@ export function assignGroups(input: {
   }
 
   const overflow = EXAM_GROUP_DEFS.find(def => def.overflow)!
+  let poolOverflow = 0
   for (; cursor < shuffled.length; cursor++) {
     assign(shuffled[cursor]!.submissionId, overflow.key)
+    poolOverflow += 1
   }
-  if (groups[overflow.key]!.length) {
-    diagnostics.push(`${groups[overflow.key]!.length} submission(s) overflowed to ${overflow.name}`)
+  if (poolOverflow) {
+    diagnostics.push(`${poolOverflow} submission(s) overflowed to ${overflow.name}`)
   }
 
   for (const def of schedulable) {

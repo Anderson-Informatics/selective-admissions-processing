@@ -25,7 +25,8 @@ const labels: LabelInfo[] = [
   { externalId: 'exam-a', name: 'Exam - A' },
   { externalId: 'exam-d', name: 'Exam - D' },
   { externalId: 'green', name: '00-Green' },
-  { externalId: 'blue', name: '00-Blue' }
+  { externalId: 'blue', name: '00-Blue' },
+  { externalId: 'resched', name: '00-Reschedule Exam' }
 ]
 
 const baseConfig = () => normalizeExamSchedulingConfig({
@@ -183,6 +184,36 @@ describe('assignGroups', () => {
     const result = run(submissions, config)
     expect(result.groups.H!.length).toBe(15 - 10)
     expect(result.diagnostics.some(d => d.includes('overflowed'))).toBe(true)
+  })
+
+  it('sends rescheduled submissions to Exam G up to its max, then Exam H', () => {
+    const config = baseConfig()
+    config.groups.G = { min: 0, max: 2 }
+    const submissions = [1, 2, 3].map(i => sub(`r${i}`, { labelIds: ['hspt-jan', 'resched'] }))
+    const result = run(submissions, config)
+    expect(result.groups.G).toEqual(['r1', 'r2'])
+    expect(result.groups.H).toEqual(['r3'])
+    expect(result.diagnostics.some(d => d.includes('rescheduled'))).toBe(true)
+    for (const id of ['r1', 'r2', 'r3']) expect(result.members[id]!.rescheduled).toBe(true)
+  })
+
+  it('lets special-group classification win over the reschedule label', () => {
+    const mll = sub('mll', { labelIds: ['hspt-jan', 'mll', 'resched'] })
+    const result = run([mll])
+    expect(result.groups.MLL).toEqual(['mll'])
+    expect(result.groups.G).toEqual([])
+  })
+
+  it('still blocks rescheduled submissions on a missing required Completion form', () => {
+    const blocked = sub('blocked', {
+      applicationId: 'app',
+      labelIds: ['hspt-jan', 'iep', 'resched'],
+      reviewCompletion: [{ stageId: 'completion', name: 'IEP/ 504 Completion', required: true, complete: true }]
+    })
+    const stages = [{ applicationId: 'app', stageId: 'completion', name: 'IEP/ 504 Completion' }]
+    const result = assignGroups({ submissions: [blocked], labels, reviewsBySubmission: new Map(), sessionLabelId: 'hspt-jan', config: baseConfig(), stages })
+    expect(result.unassignedIds).toEqual(['blocked'])
+    expect(result.groups.G).toEqual([])
   })
 
   it('excludes withdrawn submissions', () => {

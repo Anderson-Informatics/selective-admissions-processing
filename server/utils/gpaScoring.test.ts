@@ -71,7 +71,7 @@ describe('deriveGpaBonusEligible', () => {
     })).toBe(false)
     expect(deriveGpaBonusEligible({
       reviews: [],
-      gpa: { optIn: { cumulativeGpa: 3.8, enrolledMinTerms: 'no' } }
+      gpa: { optIn: { cumulativeGpa: 3.8, enrolledMinTerms: 'no', multipleSchools: true } }
     })).toBe(false)
   })
 

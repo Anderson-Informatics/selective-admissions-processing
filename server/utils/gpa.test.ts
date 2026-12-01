@@ -1,11 +1,11 @@
 import * as XLSX from 'xlsx'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { GpaRecordModel } from '../models/GpaRecord'
+import { GpaRecordModel, type OptInGpa } from '../models/GpaRecord'
 import { GpaUploadModel } from '../models/GpaUpload'
 import { SubmissionModel } from '../models/Submission'
 import { MetadataModel } from '../models/Metadata'
 import { ApplicationModel } from '../models/Application'
-import { commitOptInGpaUpload, importDpscdGpaRecords, normalizeDpscdRecord, parseDpscdBody, parseOptInXlsx, previewOptInGpaUpload } from './gpa'
+import { buildOptInRecord, commitOptInGpaUpload, importDpscdGpaRecords, normalizeDpscdRecord, parseDpscdBody, parseOptInXlsx, previewOptInGpaUpload } from './gpa'
 
 function optInWorkbook() {
   const workbook = XLSX.utils.book_new()
@@ -16,6 +16,16 @@ function optInWorkbook() {
     [102, 'Alex', 'Rivera', 'YES', 3.5],
     [999, 'Unknown', 'Applicant', 'YES', 4],
     [103, 'Invalid', 'GPA', 'YES', 9]
+  ]), 'GPA')
+  return XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }) as Buffer
+}
+
+function optInSchoolWorkbook(schoolName: string, rows: unknown[][]) {
+  const workbook = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+    [`SCHOOL NAME: ${schoolName}`],
+    ['SubmissionID', 'First Name', 'Last Name', 'Enrolled at least 3 semesters/4 trimesters? (Yes/No)', 'How many terms?', 'Cumulative Middle School GPA'],
+    ...rows
   ]), 'GPA')
   return XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }) as Buffer
 }
@@ -47,6 +57,7 @@ beforeEach(() => {
     { submissionId: 'sub-3', mappedFields: { StudentNumber: '12345' } }
   ] }) } as never)
   vi.spyOn(GpaRecordModel, 'bulkWrite').mockResolvedValue({ upsertedCount: 3, modifiedCount: 0 } as never)
+  vi.spyOn(GpaRecordModel, 'find').mockReturnValue({ select: () => ({ lean: async () => [] }) } as never)
   vi.spyOn(GpaRecordModel, 'deleteMany').mockResolvedValue({ deletedCount: 0 } as never)
   vi.spyOn(GpaRecordModel, 'countDocuments').mockResolvedValue(0)
   vi.spyOn(GpaUploadModel, 'findByIdAndUpdate').mockResolvedValue(null)
@@ -214,6 +225,89 @@ describe('GPA ingestion', () => {
     const result = await commitOptInGpaUpload('upload-1', vi.fn())
     expect(result).toMatchObject({ skippedWithdrawn: 1, clearedWithdrawn: 1 })
     expect(GpaRecordModel.deleteMany).toHaveBeenCalledWith({ cycleId: 'cycle-1', submissionId: { $in: ['sub-2'] } })
+  })
+
+  it('combines Opt-In GPAs by term weight and forces multi-school records to partial review', () => {
+    const optIn = buildOptInRecord([
+      { studentName: 'Jamie Rivera', firstName: 'Jamie', lastName: 'Rivera', enrolledMinTerms: 'yes', enrolledMinTermsFlag: true, termsEnrolled: 3, cumulativeGpa: 3, schoolName: 'School A', sourceFile: 'a.xlsx', importedAt: new Date('2026-01-01') },
+      { studentName: 'Jamie Rivera', firstName: 'Jamie', lastName: 'Rivera', enrolledMinTerms: 'yes', enrolledMinTermsFlag: true, cumulativeGpa: 3.5, schoolName: 'School B', sourceFile: 'b.xlsx', importedAt: new Date('2026-01-02') }
+    ])
+
+    expect(optIn).toMatchObject({
+      cumulativeGpa: 3.125,
+      termsEnrolled: 3,
+      enrolledMinTerms: 'no',
+      enrolledMinTermsFlag: false,
+      schoolName: 'Multiple schools',
+      sourceFile: 'Multiple files',
+      schoolNames: ['School A', 'School B'],
+      multipleSchools: true
+    })
+    expect(optIn?.entries).toHaveLength(2)
+  })
+
+  it('replaces a prior Opt-In entry for the same normalized school', () => {
+    const optIn = buildOptInRecord([
+      { studentName: 'Jamie Rivera', firstName: 'Jamie', lastName: 'Rivera', enrolledMinTerms: 'yes', cumulativeGpa: 3, schoolName: 'School A', sourceFile: 'old.xlsx', importedAt: new Date('2026-01-01') },
+      { studentName: 'Jamie Rivera', firstName: 'Jamie', lastName: 'Rivera', enrolledMinTerms: 'yes', cumulativeGpa: 3.4, schoolName: ' school  A ', sourceFile: 'new.xlsx', importedAt: new Date('2026-01-02') },
+      { studentName: 'Jamie Rivera', firstName: 'Jamie', lastName: 'Rivera', enrolledMinTerms: 'yes', cumulativeGpa: 3.8, schoolName: 'School B', sourceFile: 'b.xlsx', importedAt: new Date('2026-01-03') }
+    ])
+
+    expect(optIn?.entries).toHaveLength(2)
+    expect(optIn?.entries?.find(entry => entry.schoolKey === 'school a')).toMatchObject({ cumulativeGpa: 3.4, sourceFile: 'new.xlsx' })
+    expect(optIn?.cumulativeGpa).toBe(3.6)
+  })
+
+  it('previews and commits multi-school Opt-In files as one merged record', async () => {
+    vi.mocked(GpaUploadModel.findOne).mockResolvedValue({ _id: 'upload-1', cycleId: 'cycle-1', files: [
+      { name: 'a.xlsx', content: optInSchoolWorkbook('School A', [[101, 'Jamie', 'Rivera', 'YES', 3, 3]]).toString('base64') },
+      { name: 'b.xlsx', content: optInSchoolWorkbook('School B', [[101, 'Jamie', 'Rivera', 'YES', '', 3.5]]).toString('base64') }
+    ] } as never)
+    vi.spyOn(SubmissionModel, 'countDocuments').mockResolvedValue(0)
+    vi.spyOn(MetadataModel, 'findOne').mockReturnValue({ select: () => ({ lean: async () => ({ externalId: 'opt-in' }) }) } as never)
+    vi.mocked(SubmissionModel.find).mockReturnValue({ select: () => ({ lean: async () => [
+      { submissionId: 'sub-1', submissionIdInt: 101, labelIds: ['opt-in'], mappedFields: {} }
+    ] }) } as never)
+    vi.mocked(GpaRecordModel.find).mockReturnValue({ select: () => ({ lean: async () => [] }) } as never)
+    vi.mocked(GpaRecordModel.bulkWrite).mockResolvedValue({ upsertedCount: 1, modifiedCount: 0 } as never)
+
+    const preview = await previewOptInGpaUpload('upload-1', vi.fn())
+    expect(preview.multiSchoolSubmissions).toBe(1)
+    expect(preview.rows).toHaveLength(2)
+    expect(preview.rows.every(row => row.warnings.some(warning => warning.includes('multiple Opt-In school records')))).toBe(true)
+
+    const result = await commitOptInGpaUpload('upload-1', vi.fn())
+    expect(result.multiSchoolSubmissions).toBe(1)
+    const operations = vi.mocked(GpaRecordModel.bulkWrite).mock.calls[0]![0] as unknown as Array<{ updateOne: { update: { $set: { optIn: OptInGpa } } } }>
+    expect(operations).toHaveLength(1)
+    expect(operations[0]!.updateOne.update.$set.optIn).toMatchObject({
+      cumulativeGpa: 3.125,
+      enrolledMinTerms: 'no',
+      multipleSchools: true,
+      schoolNames: ['School A', 'School B']
+    })
+    expect(operations[0]!.updateOne.update.$set.optIn.entries).toHaveLength(2)
+  })
+
+  it('merges a new Opt-In upload with a previously imported school entry', async () => {
+    vi.mocked(GpaUploadModel.findOne).mockResolvedValue({ _id: 'upload-2', cycleId: 'cycle-1', files: [
+      { name: 'b.xlsx', content: optInSchoolWorkbook('School B', [[101, 'Jamie', 'Rivera', 'YES', 1, 3.5]]).toString('base64') }
+    ] } as never)
+    vi.spyOn(SubmissionModel, 'countDocuments').mockResolvedValue(0)
+    vi.spyOn(MetadataModel, 'findOne').mockReturnValue({ select: () => ({ lean: async () => ({ externalId: 'opt-in' }) }) } as never)
+    vi.mocked(SubmissionModel.find).mockReturnValue({ select: () => ({ lean: async () => [
+      { submissionId: 'sub-1', submissionIdInt: 101, labelIds: ['opt-in'], mappedFields: {} }
+    ] }) } as never)
+    vi.mocked(GpaRecordModel.find).mockReturnValue({ select: () => ({ lean: async () => [
+      { submissionId: 'sub-1', optIn: { studentName: 'Jamie Rivera', firstName: 'Jamie', lastName: 'Rivera', enrolledMinTerms: 'yes', termsEnrolled: 3, cumulativeGpa: 3, schoolName: 'School A', sourceFile: 'a.xlsx', importedAt: new Date('2026-01-01') } }
+    ] }) } as never)
+
+    const result = await commitOptInGpaUpload('upload-2', vi.fn())
+
+    expect(result.multiSchoolSubmissions).toBe(1)
+    const operations = vi.mocked(GpaRecordModel.bulkWrite).mock.calls[0]![0] as unknown as Array<{ updateOne: { update: { $set: { optIn: OptInGpa } } } }>
+    expect(operations[0]!.updateOne.update.$set.optIn.entries).toHaveLength(2)
+    expect(operations[0]!.updateOne.update.$set.optIn.schoolNames).toEqual(['School A', 'School B'])
   })
 
   it('parses an Opt-In workbook with its school banner and enrollment flag', () => {

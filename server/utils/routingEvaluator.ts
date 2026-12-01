@@ -33,6 +33,7 @@ export interface RoutingGpaRecord {
     enrolledMinTerms?: string
     enrolledMinTermsFlag?: boolean
     cumulativeGpa?: number
+    multipleSchools?: boolean
   }
 }
 

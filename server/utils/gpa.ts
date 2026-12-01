@@ -2,7 +2,7 @@ import JSON5 from 'json5'
 import * as XLSX from 'xlsx'
 import type { AnyBulkWriteOperation } from 'mongoose'
 import type { JobProgress } from '../models/Job'
-import { GpaRecordModel, type GpaRecord, type DpscdGpa } from '../models/GpaRecord'
+import { GpaRecordModel, type GpaRecord, type DpscdGpa, type OptInGpa, type OptInGpaEntry } from '../models/GpaRecord'
 import { ApplicationModel } from '../models/Application'
 import { selectDpscdSnapshot } from './dpscdSnapshots'
 import { GpaUploadModel } from '../models/GpaUpload'
@@ -479,6 +479,86 @@ export interface OptInFile {
   errors: string[]
 }
 
+function normalizeOptInSchoolKey(value: unknown): string {
+  return String(value ?? '').trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+}
+
+function optInEntryKey(entry: Pick<OptInGpaEntry, 'schoolName' | 'schoolKey' | 'sourceFile'>): string {
+  return normalizeOptInSchoolKey(entry.schoolKey || entry.schoolName || entry.sourceFile)
+}
+
+function optInEntriesFromRecord(optIn?: OptInGpa | null): OptInGpaEntry[] {
+  if (!optIn) return []
+  const entries = optIn.entries?.length ? optIn.entries : [optIn]
+  return entries.map(entry => ({ ...entry, schoolKey: optInEntryKey(entry) }))
+}
+
+function entryWeight(entry: OptInGpaEntry): number {
+  return typeof entry.termsEnrolled === 'number' && entry.termsEnrolled > 0 ? entry.termsEnrolled : 1
+}
+
+function roundGpa(value: number): number {
+  return Math.round(value * 10000) / 10000
+}
+
+function latestOptInEntry(entries: OptInGpaEntry[]): OptInGpaEntry {
+  return [...entries].sort((a, b) => new Date(b.importedAt || 0).getTime() - new Date(a.importedAt || 0).getTime())[0]!
+}
+
+export function buildOptInRecord(entries: OptInGpaEntry[]): OptInGpa | undefined {
+  if (!entries.length) return undefined
+  const deduped = new Map<string, OptInGpaEntry>()
+  for (const entry of entries) {
+    const schoolKey = optInEntryKey(entry)
+    deduped.set(schoolKey, { ...entry, schoolKey })
+  }
+  const schoolEntries = [...deduped.values()]
+  const latest = latestOptInEntry(schoolEntries)
+  const schoolNames = [...new Set(schoolEntries.map(entry => entry.schoolName).filter(Boolean))]
+  const multipleSchools = schoolEntries.length > 1
+  const gpaEntries = schoolEntries.filter(entry => typeof entry.cumulativeGpa === 'number' && Number.isFinite(entry.cumulativeGpa))
+  const weighted = gpaEntries.reduce((sum, entry) => sum + entry.cumulativeGpa! * entryWeight(entry), 0)
+  const weights = gpaEntries.reduce((sum, entry) => sum + entryWeight(entry), 0)
+  const knownTerms = schoolEntries.reduce((sum, entry) => sum + (typeof entry.termsEnrolled === 'number' && entry.termsEnrolled > 0 ? entry.termsEnrolled : 0), 0)
+
+  return {
+    studentName: latest.studentName,
+    firstName: latest.firstName,
+    lastName: latest.lastName,
+    dob: latest.dob,
+    enrolledMinTerms: multipleSchools ? 'no' : latest.enrolledMinTerms,
+    enrolledMinTermsFlag: multipleSchools ? false : latest.enrolledMinTermsFlag,
+    termsEnrolled: multipleSchools ? (knownTerms || undefined) : latest.termsEnrolled,
+    cumulativeGpa: weights ? roundGpa(weighted / weights) : undefined,
+    schoolName: multipleSchools ? 'Multiple schools' : latest.schoolName,
+    schoolKey: multipleSchools ? undefined : latest.schoolKey,
+    sourceFile: multipleSchools ? 'Multiple files' : latest.sourceFile,
+    uploadId: latest.uploadId,
+    importedAt: latest.importedAt,
+    entries: schoolEntries,
+    schoolNames,
+    multipleSchools
+  }
+}
+
+function optInEntryFromRow(row: OptInRow, file: OptInFile, uploadId: string, importedAt: Date): OptInGpaEntry {
+  return {
+    studentName: row.studentName || `${row.firstName} ${row.lastName}`.trim(),
+    firstName: row.firstName,
+    lastName: row.lastName,
+    dob: row.dob,
+    enrolledMinTerms: row.enrolledMinTerms,
+    enrolledMinTermsFlag: row.enrolledMinTermsFlag,
+    termsEnrolled: row.termsEnrolled,
+    cumulativeGpa: row.cumulativeGpa,
+    schoolName: file.schoolName,
+    schoolKey: normalizeOptInSchoolKey(file.schoolName || file.fileName),
+    sourceFile: file.fileName,
+    uploadId,
+    importedAt
+  }
+}
+
 const OPTIN_COLUMNS = {
   submissionId: /submission\s*id/i,
   studentName: /student\s*name/i,
@@ -610,6 +690,7 @@ export interface OptInPreview {
   skippedWithdrawn: number
   wouldClearWithdrawn: number
   optInMissingFromFile: number
+  multiSchoolSubmissions: number
   optInLabelResolved: boolean
   rows: OptInPreviewRow[]
   errors: string[]
@@ -709,6 +790,7 @@ export async function previewOptInGpaUpload(
     skippedWithdrawn: 0,
     wouldClearWithdrawn: 0,
     optInMissingFromFile: 0,
+    multiSchoolSubmissions: 0,
     optInLabelResolved: false,
     rows: [],
     errors: []
@@ -733,6 +815,7 @@ export async function previewOptInGpaUpload(
     }
 
     const fileIdInts = new Set<number>()
+    const prospective = new Map<string, { entries: OptInGpaEntry[], rowIndexes: number[] }>()
     for (const file of files) {
       for (const row of file.rows) {
         const { status, warnings, match, withdrawn } = classifyOptInRow(row, context)
@@ -753,6 +836,26 @@ export async function previewOptInGpaUpload(
           status,
           warnings
         })
+        if (match && status !== 'invalid_gpa') {
+          const pending = prospective.get(match.submissionId) || { entries: [], rowIndexes: [] }
+          pending.entries.push(optInEntryFromRow(row, file, String(upload._id), new Date()))
+          pending.rowIndexes.push(preview.rows.length - 1)
+          prospective.set(match.submissionId, pending)
+        }
+      }
+    }
+
+    if (prospective.size) {
+      const existing = await GpaRecordModel.find({ cycleId: upload.cycleId, submissionId: { $in: [...prospective.keys()] } })
+        .select('submissionId optIn')
+        .lean()
+      const existingBySubmission = new Map(existing.map(record => [record.submissionId, record.optIn]))
+      for (const [submissionId, pending] of prospective) {
+        const optIn = buildOptInRecord([...optInEntriesFromRecord(existingBySubmission.get(submissionId)), ...pending.entries])
+        if (!optIn?.multipleSchools) continue
+        preview.multiSchoolSubmissions += 1
+        const warning = `multiple Opt-In school records (${optIn.schoolNames?.join(', ')}); combined GPA ${optIn.cumulativeGpa ?? '—'} and minimum enrollment will be marked unmet`
+        for (const rowIndex of pending.rowIndexes) preview.rows[rowIndex]?.warnings.push(warning)
       }
     }
 
@@ -781,6 +884,7 @@ export interface OptInCommitResult {
   clearedWithdrawn: number
   missingOptInLabel: number
   notEnrolled: number
+  multiSchoolSubmissions: number
   warnings: string[]
   errors: string[]
 }
@@ -793,7 +897,7 @@ export async function commitOptInGpaUpload(
   const upload = await GpaUploadModel.findOne({ _id: uploadId, source: 'opt_in', status: 'confirming' })
   if (!upload) throw new Error('Staged Opt-In GPA upload is unavailable for import')
 
-  const result: OptInCommitResult = { processed: 0, updated: 0, inserted: 0, skippedUnmatched: 0, skippedInvalid: 0, skippedWithdrawn: 0, clearedWithdrawn: 0, missingOptInLabel: 0, notEnrolled: 0, warnings: [], errors: [] }
+  const result: OptInCommitResult = { processed: 0, updated: 0, inserted: 0, skippedUnmatched: 0, skippedInvalid: 0, skippedWithdrawn: 0, clearedWithdrawn: 0, missingOptInLabel: 0, notEnrolled: 0, multiSchoolSubmissions: 0, warnings: [], errors: [] }
 
   try {
     const files: OptInFile[] = []
@@ -807,7 +911,7 @@ export async function commitOptInGpaUpload(
 
     const context = await loadOptInMatchContext(upload.cycleId, setProgress, clientConfig)
     const importedAt = new Date()
-    const operations: AnyBulkWriteOperation<GpaRecord>[] = []
+    const prospective = new Map<string, { submissionIdInt?: number, entries: OptInGpaEntry[] }>()
 
     for (const file of files) {
       for (const row of file.rows) {
@@ -833,33 +937,42 @@ export async function commitOptInGpaUpload(
         }
         if (status === 'not_enrolled') result.notEnrolled += 1
 
-        operations.push({
-          updateOne: {
-            filter: { cycleId: upload.cycleId, submissionId: match.submissionId },
-            update: {
-              $set: {
-                submissionIdInt: row.submissionIdInt,
-                optIn: {
-                  studentName: row.studentName || `${row.firstName} ${row.lastName}`.trim(),
-                  firstName: row.firstName,
-                  lastName: row.lastName,
-                  dob: row.dob,
-                  enrolledMinTerms: row.enrolledMinTerms,
-                  enrolledMinTermsFlag: row.enrolledMinTermsFlag,
-                  termsEnrolled: row.termsEnrolled,
-                  cumulativeGpa: row.cumulativeGpa,
-                  schoolName: file.schoolName,
-                  sourceFile: file.fileName,
-                  uploadId: String(upload._id),
-                  importedAt
-                }
-              },
-              $setOnInsert: { cycleId: upload.cycleId, submissionId: match.submissionId }
-            },
-            upsert: true
-          }
-        })
+        const pending = prospective.get(match.submissionId) || { submissionIdInt: row.submissionIdInt, entries: [] }
+        pending.entries.push(optInEntryFromRow(row, file, String(upload._id), importedAt))
+        prospective.set(match.submissionId, pending)
       }
+    }
+
+    const existing = prospective.size
+      ? await GpaRecordModel.find({ cycleId: upload.cycleId, submissionId: { $in: [...prospective.keys()] } })
+          .select('submissionId optIn')
+          .lean()
+      : []
+    const existingBySubmission = new Map(existing.map(record => [record.submissionId, record.optIn]))
+    const operations: AnyBulkWriteOperation<GpaRecord>[] = []
+
+    for (const [submissionId, pending] of prospective) {
+      const optIn = buildOptInRecord([...optInEntriesFromRecord(existingBySubmission.get(submissionId)), ...pending.entries])
+      if (!optIn) continue
+      if (optIn.multipleSchools) {
+        result.multiSchoolSubmissions += 1
+        if (result.warnings.length < MAX_ISSUE_MESSAGES) {
+          result.warnings.push(`submission ${submissionId}: combined ${optIn.schoolNames?.length || 0} Opt-In school records (${optIn.schoolNames?.join(', ')}); GPA ${optIn.cumulativeGpa ?? '—'} and minimum enrollment marked unmet`)
+        }
+      }
+      operations.push({
+        updateOne: {
+          filter: { cycleId: upload.cycleId, submissionId },
+          update: {
+            $set: {
+              submissionIdInt: pending.submissionIdInt,
+              optIn
+            },
+            $setOnInsert: { cycleId: upload.cycleId, submissionId }
+          },
+          upsert: true
+        }
+      })
     }
 
     await setProgress({ phase: 'writing', processed: upload.files.length, message: `Writing ${operations.length} Opt-In GPA records` })

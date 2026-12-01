@@ -45,8 +45,19 @@ export interface GpaReviewItem {
       termsEnrolled?: number
       cumulativeGpa?: number
       schoolName?: string
+      schoolNames?: string[]
+      multipleSchools?: boolean
       sourceFile?: string
       importedAt?: string
+      entries?: Array<{
+        studentName?: string
+        enrolledMinTerms?: 'yes' | 'no' | ''
+        termsEnrolled?: number
+        cumulativeGpa?: number
+        schoolName?: string
+        sourceFile?: string
+        importedAt?: string
+      }>
     }
     gpaMultiplier?: number | null
     gpaBonusEligible?: boolean
@@ -74,6 +85,7 @@ export function formatOptInEnrollment(record: GpaReviewItem) {
   const optIn = record.gpa?.optIn
   if (!optIn) return '—'
   const terms = optIn.termsEnrolled != null ? ` (${optIn.termsEnrolled} term${optIn.termsEnrolled === 1 ? '' : 's'})` : ''
+  if (optIn.multipleSchools) return `No — multiple schools${terms}`
   if (optIn.enrolledMinTerms === 'yes') return `Yes${terms}`
   if (optIn.enrolledMinTerms === 'no') return `No${terms}`
   return terms ? `Unknown${terms}` : '—'
@@ -82,6 +94,7 @@ export function formatOptInEnrollment(record: GpaReviewItem) {
 export function reviewIssues(record: GpaReviewItem) {
   const issues = [
     record.gpa?.dpscd?.selectionIssue,
+    record.gpa?.optIn?.multipleSchools ? 'Multiple Opt-In school records' : '',
     record.gpa?.optIn && !record.hasOptInLabel ? 'Missing Opt-In label' : '',
     record.gpa?.optIn && record.gpa.optIn.enrolledMinTerms !== 'yes' ? 'Opt-In enrollment not confirmed' : ''
   ]

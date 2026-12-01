@@ -80,8 +80,8 @@ const sections = computed<SourceSection[]>(() => {
       isResolvedSource: record.resolvedSource === 'optIn',
       fields: [
         { label: 'Name in file', value: optIn?.studentName || '—' },
-        { label: 'School', value: shortSchoolName(optIn?.schoolName), title: optIn?.schoolName },
-        { label: 'GPA', value: optIn?.cumulativeGpa ?? '—' },
+        { label: 'School', value: optIn?.multipleSchools ? 'Multiple schools' : shortSchoolName(optIn?.schoolName), title: optIn?.schoolNames?.join(', ') || optIn?.schoolName },
+        { label: optIn?.multipleSchools ? 'Combined GPA' : 'GPA', value: optIn?.cumulativeGpa ?? '—' },
         { label: 'Minimum enrollment met', value: formatOptInEnrollment(record) },
         { label: 'Source file', value: optIn?.sourceFile || '—' },
         { label: 'Opt-In label', value: optIn ? (record.hasOptInLabel ? 'Present' : 'Missing') : '—' },
@@ -113,6 +113,29 @@ const dpscdSnapshotRows = computed<SnapshotRow[]>(() => {
       gpaStatus: dpscd.snapshots?.[key]?.gpaStatus,
       selected: dpscd.selectedSnapshot === key
     }))
+})
+
+interface OptInEntryRow {
+  key: string
+  schoolName?: string
+  cumulativeGpa?: number
+  termsEnrolled?: number
+  enrolledMinTerms?: 'yes' | 'no' | ''
+  sourceFile?: string
+  importedAt?: string
+}
+
+const optInEntryRows = computed<OptInEntryRow[]>(() => {
+  const optIn = props.record.gpa?.optIn
+  return (optIn?.entries || []).map((entry, index) => ({
+    key: `${entry.schoolName || 'school'}:${entry.sourceFile || index}`,
+    schoolName: entry.schoolName,
+    cumulativeGpa: entry.cumulativeGpa,
+    termsEnrolled: entry.termsEnrolled,
+    enrolledMinTerms: entry.enrolledMinTerms,
+    sourceFile: entry.sourceFile,
+    importedAt: entry.importedAt
+  }))
 })
 
 const scoreFormula = computed(() => {
@@ -249,6 +272,58 @@ const scoreFormula = computed(() => {
                 </td>
                 <td class="pt-1">
                   {{ snapshot.gpaStatus || '—' }}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <table
+            v-if="section.key === 'optIn' && optInEntryRows.length"
+            class="w-full text-xs mt-3 border-t border-default pt-2"
+          >
+            <thead>
+              <tr class="text-muted text-left">
+                <th class="font-medium pr-2 pt-2">
+                  School
+                </th>
+                <th class="font-medium pr-2 pt-2">
+                  GPA
+                </th>
+                <th class="font-medium pr-2 pt-2">
+                  Terms
+                </th>
+                <th class="font-medium pr-2 pt-2">
+                  Min. met
+                </th>
+                <th class="font-medium pt-2">
+                  File
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="entry in optInEntryRows"
+                :key="entry.key"
+              >
+                <td
+                  class="pr-2 pt-1"
+                  :title="entry.schoolName"
+                >
+                  {{ shortSchoolName(entry.schoolName) }}
+                </td>
+                <td class="pr-2 pt-1">
+                  {{ entry.cumulativeGpa ?? '—' }}
+                </td>
+                <td class="pr-2 pt-1">
+                  {{ entry.termsEnrolled ?? '—' }}
+                </td>
+                <td class="pr-2 pt-1">
+                  {{ entry.enrolledMinTerms === 'yes' ? 'Yes' : entry.enrolledMinTerms === 'no' ? 'No' : '—' }}
+                </td>
+                <td
+                  class="pt-1"
+                  :title="entry.sourceFile"
+                >
+                  {{ entry.sourceFile || '—' }}
                 </td>
               </tr>
             </tbody>

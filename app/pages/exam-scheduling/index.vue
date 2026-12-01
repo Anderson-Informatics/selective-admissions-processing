@@ -37,6 +37,7 @@ interface MemberDetail {
   accommodations: Array<{ source: string, value: string }>
   reviewNeeded: boolean
   missingRequiredReviews: string[]
+  rescheduled?: boolean
 }
 interface PreviewResult {
   session: Session
@@ -190,6 +191,55 @@ async function finalize() {
     toast.add({ title: message, color: 'error' })
   } finally {
     finalizing.value = false
+  }
+}
+
+interface ReschedulePreview {
+  pastSession: { labelId: string, name: string, date: string }
+  nextSession: { labelId: string, name: string, date: string }
+  totalMembers: number
+  alreadyTaken: number
+  rescheduling: Array<{ submissionId: string, submissionIdInt?: number, fullName: string }>
+}
+const confirmReschedule = ref(false)
+const reschedulePreview = ref<ReschedulePreview | null>(null)
+const rescheduling = ref(false)
+async function previewReschedule() {
+  if (!data.value || !selectedSessionId.value) return
+  rescheduling.value = true
+  try {
+    reschedulePreview.value = await $fetch<ReschedulePreview>('/api/exam-schedule/reschedule', {
+      method: 'POST',
+      body: { cycleId: data.value.cycleId, sessionLabelId: selectedSessionId.value, dryRun: true }
+    })
+    confirmReschedule.value = true
+  } catch (error: unknown) {
+    const message = (error as { data?: { statusMessage?: string } }).data?.statusMessage || 'Reschedule preview failed'
+    toast.add({ title: message, color: 'error' })
+  } finally {
+    rescheduling.value = false
+  }
+}
+async function reschedule() {
+  if (!data.value || !reschedulePreview.value) return
+  rescheduling.value = true
+  try {
+    const result = await $fetch<{ jobId: string, rescheduling: number, nextSession: string }>('/api/exam-schedule/reschedule', {
+      method: 'POST',
+      body: { cycleId: data.value.cycleId, sessionLabelId: reschedulePreview.value.pastSession.labelId }
+    })
+    confirmReschedule.value = false
+    reschedulePreview.value = null
+    toast.add({
+      title: `Reschedule job queued for ${result.rescheduling} submissions`,
+      description: `Moving to ${result.nextSession}. Follow progress on the Jobs page.`,
+      color: 'success'
+    })
+  } catch (error: unknown) {
+    const message = (error as { data?: { statusMessage?: string } }).data?.statusMessage || 'Reschedule failed'
+    toast.add({ title: message, color: 'error' })
+  } finally {
+    rescheduling.value = false
   }
 }
 
@@ -424,6 +474,14 @@ const previewColumns = computed<TableColumn<PreviewRow>[]>(() => ([
             :disabled="!canFinalize || finalizing"
             @click="confirmFinalize = true"
           />
+          <UButton
+            label="Reschedule no-shows"
+            icon="i-lucide-calendar-clock"
+            variant="outline"
+            :loading="rescheduling && !confirmReschedule"
+            :disabled="!selectedSessionId"
+            @click="previewReschedule"
+          />
         </div>
       </template>
 
@@ -569,15 +627,25 @@ const previewColumns = computed<TableColumn<PreviewRow>[]>(() => ([
                   <span v-if="!row.original.accommodations.length">—</span>
                 </template>
                 <template #reviewNeeded-cell="{ row }">
-                  <UBadge
-                    v-if="row.original.reviewNeeded"
-                    color="warning"
-                    variant="subtle"
-                    class="whitespace-normal"
-                  >
-                    Review needed before testing
-                  </UBadge>
-                  <span v-else>—</span>
+                  <div class="flex flex-wrap gap-1">
+                    <UBadge
+                      v-if="row.original.reviewNeeded"
+                      color="warning"
+                      variant="subtle"
+                      class="whitespace-normal"
+                    >
+                      Review needed before testing
+                    </UBadge>
+                    <UBadge
+                      v-if="row.original.rescheduled"
+                      color="info"
+                      variant="subtle"
+                      class="whitespace-normal"
+                    >
+                      Rescheduled
+                    </UBadge>
+                    <span v-if="!row.original.reviewNeeded && !row.original.rescheduled">—</span>
+                  </div>
                 </template>
               </UTable>
             </section>
@@ -616,6 +684,69 @@ const previewColumns = computed<TableColumn<PreviewRow>[]>(() => ([
             :loading="finalizing"
             :disabled="!canFinalize"
             @click="finalize"
+          />
+        </div>
+      </template>
+    </UModal>
+
+    <UModal
+      v-model:open="confirmReschedule"
+      title="Reschedule no-shows?"
+    >
+      <template #body>
+        <div
+          v-if="reschedulePreview"
+          class="space-y-3 text-sm"
+        >
+          <p>
+            <strong>{{ reschedulePreview.rescheduling.length }}</strong> of
+            {{ reschedulePreview.totalMembers }} members of
+            <strong>{{ reschedulePreview.pastSession.name }}</strong> are missing the
+            “HSPT Taken” label ({{ reschedulePreview.alreadyTaken }} already have it).
+          </p>
+          <p>
+            Each will have the {{ reschedulePreview.pastSession.name }} label removed and receive the
+            <strong>{{ reschedulePreview.nextSession.name }}</strong>
+            ({{ reschedulePreview.nextSession.date }}) label plus “00-Reschedule Exam” as a background job.
+          </p>
+          <ul
+            v-if="reschedulePreview.rescheduling.length"
+            class="max-h-64 space-y-1 overflow-y-auto"
+          >
+            <li
+              v-for="member in reschedulePreview.rescheduling"
+              :key="member.submissionId"
+            >
+              <a
+                :href="`https://dpscd.submittable.com/submissions/${member.submissionId}`"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="font-medium text-primary hover:underline"
+              >{{ member.fullName || 'Unnamed student' }} — {{ member.submissionIdInt ?? member.submissionId }}</a>
+            </li>
+          </ul>
+          <UAlert
+            v-else
+            color="info"
+            variant="subtle"
+            title="Nothing to reschedule"
+            description="Every member of this session already has the “HSPT Taken” label."
+          />
+        </div>
+      </template>
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <UButton
+            label="Cancel"
+            variant="outline"
+            @click="confirmReschedule = false"
+          />
+          <UButton
+            :label="`Reschedule ${reschedulePreview?.rescheduling.length ?? 0} students`"
+            color="primary"
+            :loading="rescheduling"
+            :disabled="!reschedulePreview?.rescheduling.length"
+            @click="reschedule"
           />
         </div>
       </template>

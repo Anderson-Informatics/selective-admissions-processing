@@ -36,6 +36,7 @@ export const JOB_TYPES: { value: JobType, label: string }[] = [
   { value: 'essay_finish_scoring', label: 'Essay — Finish Scoring' },
   { value: 'registration_sync', label: 'Registration sync' },
   { value: 'exam_schedule_finalize', label: 'Exam schedule — finalize & send' },
+  { value: 'exam_schedule_reschedule', label: 'Exam schedule — reschedule no-shows' },
   { value: 'editing_reminder_send', label: 'Editing follow-up — send reminders' }
 ]
 
@@ -537,6 +538,17 @@ const jobHandlers: Record<JobType, (job: HydratedDocument<Job>, context: JobCont
       setProgress,
       submittable
     }, job)
+    return { result }
+  },
+
+  exam_schedule_reschedule: async (job, { setProgress, submittable }) => {
+    const { runExamReschedule } = await import('./examReschedule')
+    const result = await runExamReschedule({
+      cycleId: job.cycleId,
+      payload: job.payload as { sessionLabelId?: string, sessionName?: string, nextSessionLabelId?: string, nextSessionName?: string },
+      setProgress,
+      submittable
+    })
     return { result }
   }
 }

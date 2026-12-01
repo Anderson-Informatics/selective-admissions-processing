@@ -7,13 +7,17 @@ import {
   assignGroups,
   EXAM_GROUP_DEFS,
   groupLabelNames,
+  HSPT_TAKEN_LABEL_NAME,
+  labelIdByName,
   normalizeExamSchedulingConfig,
+  RESCHEDULE_LABEL_NAME,
   type ExamAssignmentResult,
   type ExamReviewInput,
   type ExamSchedulingConfig,
   type LabelInfo,
   type SchedulableSubmission
 } from './examScheduling'
+import { isWithdrawnSubmission } from './submissionStatus'
 
 export interface ExamScheduleContext {
   cycle: { _id: unknown, examScheduling?: Record<string, unknown> }
@@ -66,6 +70,46 @@ export async function computeSessionAssignment(
     sessionLabelId,
     config: context.config
   })
+}
+
+export interface RescheduleDetection {
+  /** Non-withdrawn members of the past session lacking the "HSPT Taken" label. */
+  candidates: SchedulableSubmission[]
+  /** Non-withdrawn members of the past session that already have "HSPT Taken". */
+  takenCount: number
+  takenLabelId?: string
+  rescheduleLabelId?: string
+  /** Required label names not present in synced metadata. */
+  missing: string[]
+}
+
+/** Finds past-session members who did not sit the exam (no "HSPT Taken" label) and need rescheduling. */
+export function detectRescheduleCandidates(
+  context: ExamScheduleContext,
+  pastSessionLabelId: string
+): RescheduleDetection {
+  const takenLabelId = labelIdByName(context.labels, HSPT_TAKEN_LABEL_NAME)
+  const rescheduleLabelId = labelIdByName(context.labels, RESCHEDULE_LABEL_NAME)
+  const missing = [
+    ...(!takenLabelId ? [HSPT_TAKEN_LABEL_NAME] : []),
+    ...(!rescheduleLabelId ? [RESCHEDULE_LABEL_NAME] : [])
+  ]
+  const candidates: SchedulableSubmission[] = []
+  let takenCount = 0
+  for (const submission of context.submissions) {
+    if (isWithdrawnSubmission(submission)) continue
+    const ids = submission.labelIds || []
+    if (!ids.includes(pastSessionLabelId)) continue
+    if (takenLabelId && ids.includes(takenLabelId)) takenCount += 1
+    else candidates.push(submission)
+  }
+  return {
+    candidates,
+    takenCount,
+    ...(takenLabelId ? { takenLabelId } : {}),
+    ...(rescheduleLabelId ? { rescheduleLabelId } : {}),
+    missing
+  }
 }
 
 /** Resolves group label names → Submittable labelIds; returns per-group ids plus any missing names. Only used groups are required. */

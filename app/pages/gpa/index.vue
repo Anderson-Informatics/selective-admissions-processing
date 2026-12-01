@@ -49,6 +49,7 @@ interface UploadPreview {
   skippedWithdrawn: number
   wouldClearWithdrawn: number
   optInMissingFromFile: number
+  multiSchoolSubmissions: number
   optInLabelResolved: boolean
   rows: PreviewRow[]
   errors: string[]
@@ -64,6 +65,7 @@ interface UploadResult {
   clearedWithdrawn: number
   missingOptInLabel: number
   notEnrolled: number
+  multiSchoolSubmissions: number
   warnings: string[]
   errors: string[]
 }
@@ -744,6 +746,12 @@ function formatDate(value?: string) {
               variant="subtle"
             />
             <UBadge
+              v-if="uploadPreview.multiSchoolSubmissions"
+              :label="`${uploadPreview.multiSchoolSubmissions} multi-school`"
+              color="warning"
+              variant="subtle"
+            />
+            <UBadge
               :label="`${uploadPreview.unmatched} unmatched`"
               color="error"
               variant="subtle"
@@ -809,7 +817,7 @@ function formatDate(value?: string) {
             color="success"
             variant="subtle"
             title="Opt-In GPA import complete"
-            :description="`${uploadResult.updated + uploadResult.inserted} records written (${uploadResult.inserted} new, ${uploadResult.updated} updated), ${uploadResult.skippedUnmatched} unmatched skipped, ${uploadResult.skippedWithdrawn || 0} withdrawn skipped, ${uploadResult.clearedWithdrawn || 0} withdrawn records cleared, ${uploadResult.missingOptInLabel} imported without Opt-In label.`"
+            :description="`${uploadResult.updated + uploadResult.inserted} records written (${uploadResult.inserted} new, ${uploadResult.updated} updated), ${uploadResult.skippedUnmatched} unmatched skipped, ${uploadResult.skippedWithdrawn || 0} withdrawn skipped, ${uploadResult.clearedWithdrawn || 0} withdrawn records cleared, ${uploadResult.missingOptInLabel} imported without Opt-In label, ${uploadResult.multiSchoolSubmissions || 0} multi-school.`"
           />
           <pre
             v-if="uploadResult.warnings.length"

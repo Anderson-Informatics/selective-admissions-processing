@@ -107,7 +107,7 @@ describe('review completion evaluator', () => {
   it('classifies an uploaded Opt-In GPA with explicitly insufficient attendance as Opt-In Partial', () => {
     const partial = context({
       submission: { ...context().submission, mappedFields: { CumulativeGPA: 3.5 } },
-      gpa: { optIn: { enrolledMinTerms: 'no', enrolledMinTermsFlag: false, termsEnrolled: 2, cumulativeGpa: 3.2 } }
+      gpa: { optIn: { enrolledMinTerms: 'no', enrolledMinTermsFlag: false, termsEnrolled: 2, cumulativeGpa: 3.2, multipleSchools: true } }
     })
 
     expect(deriveGpaStatus(partial)).toBe('Opt-In Partial')
