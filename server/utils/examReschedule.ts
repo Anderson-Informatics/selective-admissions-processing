@@ -53,7 +53,10 @@ export async function runExamReschedule(options: {
       await removeSubmissionLabel(submissionId, payload.sessionLabelId!, submittable)
       removed += 1
     } catch (error) {
-      removeErrors.push({ submissionId, error: error instanceof Error ? error.message : String(error) })
+      const message = error instanceof Error ? error.message : String(error)
+      // A retried job finds labels already removed by the earlier attempt.
+      if (/Submittable API error 404/.test(message)) removed += 1
+      else removeErrors.push({ submissionId, error: message })
     }
     await setProgress?.({
       phase: 'removing',
@@ -64,16 +67,19 @@ export async function runExamReschedule(options: {
     })
   })
 
-  // Phase 3: mirror the label changes locally.
-  await SubmissionModel.bulkWrite(submissionIds.map(submissionId => ({
-    updateOne: {
-      filter: { submissionId },
-      update: {
-        $pull: { labelIds: payload.sessionLabelId },
-        $addToSet: { labelIds: { $each: [payload.nextSessionLabelId, rescheduleLabelId!] } }
-      }
-    }
-  })))
+  // Phase 3: mirror the label changes locally. MongoDB rejects $pull and
+  // $addToSet on the same path in one update, so issue them as ordered ops.
+  const removedIds = new Set(submissionIds.filter(id => !removeErrors.some(entry => entry.submissionId === id)))
+  if (submissionIds.length) {
+    await SubmissionModel.bulkWrite([
+      ...[...removedIds].map(submissionId => ({
+        updateOne: { filter: { submissionId }, update: { $pull: { labelIds: payload.sessionLabelId } } }
+      })),
+      ...submissionIds.map(submissionId => ({
+        updateOne: { filter: { submissionId }, update: { $addToSet: { labelIds: { $each: [payload.nextSessionLabelId!, rescheduleLabelId!] } } } }
+      }))
+    ], { ordered: true })
+  }
 
   await setProgress?.({ phase: 'completed', processed: submissionIds.length, total: submissionIds.length, percent: 100, message: `Rescheduled ${submissionIds.length} submission(s) to ${nextSessionName}` })
   return {

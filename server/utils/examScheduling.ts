@@ -18,7 +18,7 @@ export interface ExamGroupDef {
 export const EXAM_GROUP_DEFS: ExamGroupDef[] = [
   { key: 'RED', name: 'IEP/504 – Review Incomplete', colorKey: 'red', entrance: 'Performing Arts', arrivalTime: '8:30 a.m.' },
   { key: 'IEP504', name: 'IEP/504', colorKey: 'white', entrance: 'Performing Arts', arrivalTime: '8:30 a.m.' },
-  { key: 'MLL', name: 'MLL', colorKey: 'white', entrance: 'Main Entrance', arrivalTime: '8:30 a.m.' },
+  { key: 'MLL', name: 'MLL', colorKey: 'white', entrance: 'Performing Arts', arrivalTime: '8:30 a.m.' },
   { key: 'A-green', name: 'Exam A — Green (Main)', examLetter: 'A', colorKey: 'green', entrance: 'Main Entrance', arrivalTime: '9:00 a.m.', schedulable: true },
   { key: 'A-blue', name: 'Exam A — Blue (Performing Arts)', examLetter: 'A', colorKey: 'blue', entrance: 'Performing Arts', arrivalTime: '9:00 a.m.', schedulable: true },
   { key: 'B-green', name: 'Exam B — Green (Main)', examLetter: 'B', colorKey: 'green', entrance: 'Main Entrance', arrivalTime: '9:20 a.m.', schedulable: true },
