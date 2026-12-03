@@ -539,44 +539,46 @@ const previewColumns = computed<TableColumn<PreviewRow>[]>(() => ([
         </div>
         <div class="flex flex-col gap-4 lg:flex-row">
           <div :class="selectedGroup ? 'min-w-0 lg:w-1/3' : 'min-w-0 w-full'">
-            <UTable
-              :data="preview.rows"
-              :columns="previewColumns"
-              @select="(_event, row) => selectedGroupKey = row.original.key"
-            >
-              <template #name-cell="{ row }">
-                <button
-                  type="button"
-                  class="text-left font-medium text-primary hover:underline"
-                  :aria-expanded="selectedGroupKey === row.original.key"
-                  @click.stop="selectedGroupKey = row.original.key"
-                >
-                  {{ row.original.name }}
-                </button>
-              </template>
-              <template #labelNames-cell="{ row }">
-                {{ row.original.labelNames.join(' + ') || '—' }}
-              </template>
-              <template #count-cell="{ row }">
-                <UBadge
-                  :color="row.original.overMax || row.original.underMin ? 'error' : 'neutral'"
-                  variant="subtle"
-                >
-                  {{ row.original.count }}<template v-if="row.original.max != null">
-                    / {{ row.original.min }}–{{ row.original.max }}
-                  </template>
-                </UBadge>
-              </template>
-              <template #actions-cell="{ row }">
-                <UButton
-                  label="Test message"
-                  size="xs"
-                  variant="outline"
-                  :loading="testingGroup === row.original.key"
-                  @click.stop="testMessage(row.original.key)"
-                />
-              </template>
-            </UTable>
+            <HorizontalScroll>
+              <UTable
+                :data="preview.rows"
+                :columns="previewColumns"
+                @select="(_event, row) => selectedGroupKey = row.original.key"
+              >
+                <template #name-cell="{ row }">
+                  <button
+                    type="button"
+                    class="text-left font-medium text-primary hover:underline"
+                    :aria-expanded="selectedGroupKey === row.original.key"
+                    @click.stop="selectedGroupKey = row.original.key"
+                  >
+                    {{ row.original.name }}
+                  </button>
+                </template>
+                <template #labelNames-cell="{ row }">
+                  {{ row.original.labelNames.join(' + ') || '—' }}
+                </template>
+                <template #count-cell="{ row }">
+                  <UBadge
+                    :color="row.original.overMax || row.original.underMin ? 'error' : 'neutral'"
+                    variant="subtle"
+                  >
+                    {{ row.original.count }}<template v-if="row.original.max != null">
+                      / {{ row.original.min }}–{{ row.original.max }}
+                    </template>
+                  </UBadge>
+                </template>
+                <template #actions-cell="{ row }">
+                  <UButton
+                    label="Test message"
+                    size="xs"
+                    variant="outline"
+                    :loading="testingGroup === row.original.key"
+                    @click.stop="testMessage(row.original.key)"
+                  />
+                </template>
+              </UTable>
+            </HorizontalScroll>
           </div>
           <Transition
             enter-active-class="motion-safe:transition motion-safe:duration-200"
@@ -600,54 +602,56 @@ const previewColumns = computed<TableColumn<PreviewRow>[]>(() => ([
                   @click="selectedGroupKey = null"
                 />
               </div>
-              <UTable
-                :data="groupMembers"
-                :columns="memberColumns"
-                empty="No students assigned to this group."
-              >
-                <template #fullName-cell="{ row }">
-                  <a
-                    :href="`https://dpscd.submittable.com/submissions/${row.original.submissionId}`"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="font-medium text-primary hover:underline"
-                  >{{ row.original.fullName || 'Unnamed student' }}</a>
-                </template>
-                <template #specialLabels-cell="{ row }">
-                  {{ row.original.specialLabels.join(', ') || '—' }}
-                </template>
-                <template #accommodations-cell="{ row }">
-                  <div
-                    v-for="item in row.original.accommodations"
-                    :key="item.source"
-                    class="whitespace-normal"
-                  >
-                    {{ item.source }}: {{ item.value }}
-                  </div>
-                  <span v-if="!row.original.accommodations.length">—</span>
-                </template>
-                <template #reviewNeeded-cell="{ row }">
-                  <div class="flex flex-wrap gap-1">
-                    <UBadge
-                      v-if="row.original.reviewNeeded"
-                      color="warning"
-                      variant="subtle"
+              <HorizontalScroll>
+                <UTable
+                  :data="groupMembers"
+                  :columns="memberColumns"
+                  empty="No students assigned to this group."
+                >
+                  <template #fullName-cell="{ row }">
+                    <a
+                      :href="`https://dpscd.submittable.com/submissions/${row.original.submissionId}`"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="font-medium text-primary hover:underline"
+                    >{{ row.original.fullName || 'Unnamed student' }}</a>
+                  </template>
+                  <template #specialLabels-cell="{ row }">
+                    {{ row.original.specialLabels.join(', ') || '—' }}
+                  </template>
+                  <template #accommodations-cell="{ row }">
+                    <div
+                      v-for="item in row.original.accommodations"
+                      :key="item.source"
                       class="whitespace-normal"
                     >
-                      Review needed before testing
-                    </UBadge>
-                    <UBadge
-                      v-if="row.original.rescheduled"
-                      color="info"
-                      variant="subtle"
-                      class="whitespace-normal"
-                    >
-                      Rescheduled
-                    </UBadge>
-                    <span v-if="!row.original.reviewNeeded && !row.original.rescheduled">—</span>
-                  </div>
-                </template>
-              </UTable>
+                      {{ item.source }}: {{ item.value }}
+                    </div>
+                    <span v-if="!row.original.accommodations.length">—</span>
+                  </template>
+                  <template #reviewNeeded-cell="{ row }">
+                    <div class="flex flex-wrap gap-1">
+                      <UBadge
+                        v-if="row.original.reviewNeeded"
+                        color="warning"
+                        variant="subtle"
+                        class="whitespace-normal"
+                      >
+                        Review needed before testing
+                      </UBadge>
+                      <UBadge
+                        v-if="row.original.rescheduled"
+                        color="info"
+                        variant="subtle"
+                        class="whitespace-normal"
+                      >
+                        Rescheduled
+                      </UBadge>
+                      <span v-if="!row.original.reviewNeeded && !row.original.rescheduled">—</span>
+                    </div>
+                  </template>
+                </UTable>
+              </HorizontalScroll>
             </section>
           </Transition>
         </div>

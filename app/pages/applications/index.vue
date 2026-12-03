@@ -426,44 +426,45 @@ const stageColumns: TableColumn<typeof state.stages[number]>[] = [
       Loading...
     </div>
 
-    <UTable
-      v-else
-      :data="applications || []"
-      :columns="columns"
-    >
-      <template #project-cell="{ row }">
-        <span class="text-sm text-muted">
-          {{ projectById[row.original.projectId]?.name || row.original.projectId }}
-        </span>
-      </template>
+    <HorizontalScroll v-else>
+      <UTable
+        :data="applications || []"
+        :columns="columns"
+      >
+        <template #project-cell="{ row }">
+          <span class="text-sm text-muted">
+            {{ projectById[row.original.projectId]?.name || row.original.projectId }}
+          </span>
+        </template>
 
-      <template #active-cell="{ row }">
-        <UBadge
-          :label="row.original.active ? 'Active' : 'Inactive'"
-          :color="row.original.active ? 'success' : 'neutral'"
-          variant="subtle"
-        />
-      </template>
+        <template #active-cell="{ row }">
+          <UBadge
+            :label="row.original.active ? 'Active' : 'Inactive'"
+            :color="row.original.active ? 'success' : 'neutral'"
+            variant="subtle"
+          />
+        </template>
 
-      <template #actions-cell="{ row }">
-        <div class="flex gap-1">
-          <UButton
-            icon="i-lucide-pencil"
-            color="neutral"
-            variant="ghost"
-            aria-label="Edit"
-            @click="openEdit(row.original)"
-          />
-          <UButton
-            icon="i-lucide-trash-2"
-            color="error"
-            variant="ghost"
-            aria-label="Delete"
-            @click="onDelete(row.original)"
-          />
-        </div>
-      </template>
-    </UTable>
+        <template #actions-cell="{ row }">
+          <div class="flex gap-1">
+            <UButton
+              icon="i-lucide-pencil"
+              color="neutral"
+              variant="ghost"
+              aria-label="Edit"
+              @click="openEdit(row.original)"
+            />
+            <UButton
+              icon="i-lucide-trash-2"
+              color="error"
+              variant="ghost"
+              aria-label="Delete"
+              @click="onDelete(row.original)"
+            />
+          </div>
+        </template>
+      </UTable>
+    </HorizontalScroll>
 
     <UModal
       v-model:open="modalOpen"
@@ -560,42 +561,44 @@ const stageColumns: TableColumn<typeof state.stages[number]>[] = [
             <h3 class="text-sm font-medium mb-2">
               Review stages
             </h3>
-            <UTable
-              :data="state.stages"
-              :columns="stageColumns"
-              class="border rounded-lg"
-            >
-              <template #order-cell="{ row }">
-                <UInput
-                  v-model.number="row.original.order"
-                  type="number"
-                  class="w-20"
-                />
-              </template>
+            <HorizontalScroll>
+              <UTable
+                :data="state.stages"
+                :columns="stageColumns"
+                class="border rounded-lg"
+              >
+                <template #order-cell="{ row }">
+                  <UInput
+                    v-model.number="row.original.order"
+                    type="number"
+                    class="w-20"
+                  />
+                </template>
 
-              <template #role-cell="{ row }">
-                <USelect
-                  v-model="row.original.role"
-                  :items="[
-                    { label: 'Initial', value: 'initial' },
-                    { label: 'Work', value: 'work' },
-                    { label: 'Hold', value: 'hold' },
-                    { label: 'Final', value: 'final' }
-                  ]"
-                  class="w-32"
-                />
-              </template>
+                <template #role-cell="{ row }">
+                  <USelect
+                    v-model="row.original.role"
+                    :items="[
+                      { label: 'Initial', value: 'initial' },
+                      { label: 'Work', value: 'work' },
+                      { label: 'Hold', value: 'hold' },
+                      { label: 'Final', value: 'final' }
+                    ]"
+                    class="w-32"
+                  />
+                </template>
 
-              <template #routing-cell="{ row }">
-                <UButton
-                  size="xs"
-                  :label="row.original.routing.enabled ? 'Edit rules' : 'Configure'"
-                  :color="row.original.routing.enabled ? 'primary' : 'neutral'"
-                  variant="soft"
-                  @click="openRoutingEditor(row.index)"
-                />
-              </template>
-            </UTable>
+                <template #routing-cell="{ row }">
+                  <UButton
+                    size="xs"
+                    :label="row.original.routing.enabled ? 'Edit rules' : 'Configure'"
+                    :color="row.original.routing.enabled ? 'primary' : 'neutral'"
+                    variant="soft"
+                    @click="openRoutingEditor(row.index)"
+                  />
+                </template>
+              </UTable>
+            </HorizontalScroll>
           </div>
 
           <div

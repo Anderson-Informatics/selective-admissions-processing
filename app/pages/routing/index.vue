@@ -444,46 +444,48 @@ function openDetail(detail: SubmissionDetail) {
         </template>
       </UAlert>
 
-      <UTable
-        :data="filteredDetails"
-        :columns="columns"
-        class="border rounded-lg"
-      >
-        <template #applicantName-cell="{ row }">
-          <a
-            :href="`https://dpscd.submittable.com/submissions/${row.original.submissionId}`"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="font-medium text-primary hover:underline"
-          >
-            {{ row.original.applicantName }}
-          </a>
-        </template>
-        <template #proposedStage-cell="{ row }">
-          {{ row.original.proposedStage || '—' }}
-        </template>
-        <template #warning-cell="{ row }">
-          <UBadge
-            v-if="row.original.backward"
-            label="Backward move"
-            color="warning"
-            variant="subtle"
-          />
-          <span
-            v-else
-            class="text-muted"
-          >—</span>
-        </template>
-        <template #details-cell="{ row }">
-          <UButton
-            size="xs"
-            label="View ledger"
-            color="neutral"
-            variant="soft"
-            @click="openDetail(row.original)"
-          />
-        </template>
-      </UTable>
+      <HorizontalScroll>
+        <UTable
+          :data="filteredDetails"
+          :columns="columns"
+          class="border rounded-lg"
+        >
+          <template #applicantName-cell="{ row }">
+            <a
+              :href="`https://dpscd.submittable.com/submissions/${row.original.submissionId}`"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="font-medium text-primary hover:underline"
+            >
+              {{ row.original.applicantName }}
+            </a>
+          </template>
+          <template #proposedStage-cell="{ row }">
+            {{ row.original.proposedStage || '—' }}
+          </template>
+          <template #warning-cell="{ row }">
+            <UBadge
+              v-if="row.original.backward"
+              label="Backward move"
+              color="warning"
+              variant="subtle"
+            />
+            <span
+              v-else
+              class="text-muted"
+            >—</span>
+          </template>
+          <template #details-cell="{ row }">
+            <UButton
+              size="xs"
+              label="View ledger"
+              color="neutral"
+              variant="soft"
+              @click="openDetail(row.original)"
+            />
+          </template>
+        </UTable>
+      </HorizontalScroll>
     </div>
 
     <UModal
@@ -552,51 +554,55 @@ function openDetail(detail: SubmissionDetail) {
             <h3 class="font-medium mb-2">
               Required stages
             </h3>
-            <UTable
-              :data="requiredLedgerEntries"
-              :columns="ledgerColumns"
-              class="border rounded-lg"
-            >
-              <template #required-cell="{ row }">
-                <UBadge
-                  :label="row.original.required ? 'Yes' : 'No'"
-                  :color="row.original.required ? 'warning' : 'neutral'"
-                  variant="subtle"
-                />
-              </template>
-              <template #complete-cell="{ row }">
-                <UBadge
-                  :label="row.original.complete ? 'Yes' : 'No'"
-                  :color="row.original.complete ? 'success' : 'neutral'"
-                  variant="subtle"
-                />
-              </template>
-            </UTable>
+            <HorizontalScroll>
+              <UTable
+                :data="requiredLedgerEntries"
+                :columns="ledgerColumns"
+                class="border rounded-lg"
+              >
+                <template #required-cell="{ row }">
+                  <UBadge
+                    :label="row.original.required ? 'Yes' : 'No'"
+                    :color="row.original.required ? 'warning' : 'neutral'"
+                    variant="subtle"
+                  />
+                </template>
+                <template #complete-cell="{ row }">
+                  <UBadge
+                    :label="row.original.complete ? 'Yes' : 'No'"
+                    :color="row.original.complete ? 'success' : 'neutral'"
+                    variant="subtle"
+                  />
+                </template>
+              </UTable>
+            </HorizontalScroll>
           </div>
           <div>
             <h3 class="font-medium mb-2">
               Optional stages
             </h3>
-            <UTable
-              :data="optionalLedgerEntries"
-              :columns="ledgerColumns"
-              class="border rounded-lg"
-            >
-              <template #required-cell="{ row }">
-                <UBadge
-                  :label="row.original.required ? 'Yes' : 'No'"
-                  :color="row.original.required ? 'warning' : 'neutral'"
-                  variant="subtle"
-                />
-              </template>
-              <template #complete-cell="{ row }">
-                <UBadge
-                  :label="row.original.complete ? 'Yes' : 'No'"
-                  :color="row.original.complete ? 'success' : 'neutral'"
-                  variant="subtle"
-                />
-              </template>
-            </UTable>
+            <HorizontalScroll>
+              <UTable
+                :data="optionalLedgerEntries"
+                :columns="ledgerColumns"
+                class="border rounded-lg"
+              >
+                <template #required-cell="{ row }">
+                  <UBadge
+                    :label="row.original.required ? 'Yes' : 'No'"
+                    :color="row.original.required ? 'warning' : 'neutral'"
+                    variant="subtle"
+                  />
+                </template>
+                <template #complete-cell="{ row }">
+                  <UBadge
+                    :label="row.original.complete ? 'Yes' : 'No'"
+                    :color="row.original.complete ? 'success' : 'neutral'"
+                    variant="subtle"
+                  />
+                </template>
+              </UTable>
+            </HorizontalScroll>
           </div>
           <UAlert
             v-if="selectedDetail.diagnostics.length"

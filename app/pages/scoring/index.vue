@@ -286,60 +286,62 @@ function formatNumber(value: unknown): string {
         <span class="text-sm text-muted">{{ filteredRecords.length }} / {{ result.records.length }} rows</span>
       </div>
 
-      <UTable
-        v-model:sorting="sorting"
-        :data="filteredRecords"
-        :columns="columns"
-        class="border rounded-lg"
-      >
-        <template #decision-cell="{ row }">
-          <ScoringDecisionScoreDetail
-            v-if="row.original.decision"
-            :decision="row.original.decision"
-            :routing="row.original.routingEvaluation"
-            :fingerprint="row.original.configFingerprint"
-            :compiled-at="row.original.compiledAt"
-          />
-        </template>
-        <template #flags-cell="{ row }">
-          <div class="flex gap-1">
-            <UBadge
-              :label="result.supportingComponents.includes('exam') ? 'HSPT' : 'HSPT N/A'"
-              size="sm"
-              :color="result.supportingComponents.includes('exam') ? flagColor(row.original.hsptTaken) : 'neutral'"
-              variant="subtle"
+      <HorizontalScroll>
+        <UTable
+          v-model:sorting="sorting"
+          :data="filteredRecords"
+          :columns="columns"
+          class="border rounded-lg"
+        >
+          <template #decision-cell="{ row }">
+            <ScoringDecisionScoreDetail
+              v-if="row.original.decision"
+              :decision="row.original.decision"
+              :routing="row.original.routingEvaluation"
+              :fingerprint="row.original.configFingerprint"
+              :compiled-at="row.original.compiledAt"
             />
-            <UBadge
-              :label="result.supportingComponents.includes('gpa') ? 'GPA' : 'GPA N/A'"
-              size="sm"
-              :color="result.supportingComponents.includes('gpa') ? flagColor(row.original.gpaRecorded) : 'neutral'"
-              variant="subtle"
-            />
-            <UBadge
-              :label="result.supportingComponents.includes('essay') ? 'Essay' : 'Essay N/A'"
-              size="sm"
-              :color="result.supportingComponents.includes('essay') ? flagColor(row.original.essayScored) : 'neutral'"
-              variant="subtle"
-            />
-          </div>
-        </template>
-        <template #gpaScore-cell="{ row }">
-          {{ formatNumber(row.original.gpa?.score) }}
-          <span
-            v-if="row.original.gpa?.raw != null"
-            class="text-xs text-muted"
-          >({{ row.original.gpa.raw }} · ×{{ row.original.gpa.multiplier }}{{ row.original.gpa.bonus ? ` +${row.original.gpa.bonus}` : '' }})</span>
-        </template>
-        <template #examScore-cell="{ row }">
-          {{ formatNumber(row.original.exam?.overall) }}
-        </template>
-        <template #essayScore-cell="{ row }">
-          {{ formatNumber(row.original.essay?.score) }}
-        </template>
-        <template #percentileTotal-cell="{ row }">
-          {{ formatNumber(row.original.percentiles?.total) }}
-        </template>
-      </UTable>
+          </template>
+          <template #flags-cell="{ row }">
+            <div class="flex gap-1">
+              <UBadge
+                :label="result.supportingComponents.includes('exam') ? 'HSPT' : 'HSPT N/A'"
+                size="sm"
+                :color="result.supportingComponents.includes('exam') ? flagColor(row.original.hsptTaken) : 'neutral'"
+                variant="subtle"
+              />
+              <UBadge
+                :label="result.supportingComponents.includes('gpa') ? 'GPA' : 'GPA N/A'"
+                size="sm"
+                :color="result.supportingComponents.includes('gpa') ? flagColor(row.original.gpaRecorded) : 'neutral'"
+                variant="subtle"
+              />
+              <UBadge
+                :label="result.supportingComponents.includes('essay') ? 'Essay' : 'Essay N/A'"
+                size="sm"
+                :color="result.supportingComponents.includes('essay') ? flagColor(row.original.essayScored) : 'neutral'"
+                variant="subtle"
+              />
+            </div>
+          </template>
+          <template #gpaScore-cell="{ row }">
+            {{ formatNumber(row.original.gpa?.score) }}
+            <span
+              v-if="row.original.gpa?.raw != null"
+              class="text-xs text-muted"
+            >({{ row.original.gpa.raw }} · ×{{ row.original.gpa.multiplier }}{{ row.original.gpa.bonus ? ` +${row.original.gpa.bonus}` : '' }})</span>
+          </template>
+          <template #examScore-cell="{ row }">
+            {{ formatNumber(row.original.exam?.overall) }}
+          </template>
+          <template #essayScore-cell="{ row }">
+            {{ formatNumber(row.original.essay?.score) }}
+          </template>
+          <template #percentileTotal-cell="{ row }">
+            {{ formatNumber(row.original.percentiles?.total) }}
+          </template>
+        </UTable>
+      </HorizontalScroll>
     </template>
     <p
       v-else-if="!loading"

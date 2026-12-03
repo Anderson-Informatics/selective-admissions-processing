@@ -181,19 +181,21 @@ async function download() {
           class="w-64"
         />
       </div>
-      <UTable
-        :data="filteredRows"
-        :columns="tableColumns"
-        :loading="loading"
-      >
-        <template #link-cell="{ row }">
-          <ULink
-            :href="row.original.link as string"
-            target="_blank"
-            class="text-primary underline"
-          >Open</ULink>
-        </template>
-      </UTable>
+      <HorizontalScroll>
+        <UTable
+          :data="filteredRows"
+          :columns="tableColumns"
+          :loading="loading"
+        >
+          <template #link-cell="{ row }">
+            <ULink
+              :href="row.original.link as string"
+              target="_blank"
+              class="text-primary underline"
+            >Open</ULink>
+          </template>
+        </UTable>
+      </HorizontalScroll>
     </template>
   </UContainer>
 </template>

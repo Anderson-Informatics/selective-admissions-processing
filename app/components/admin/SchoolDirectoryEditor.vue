@@ -204,52 +204,54 @@ const eligibleMembers = computed(() => members.value.filter(member => directory.
             @update:model-value="schoolFilter = $event === '__all__' ? '' : String($event)"
           />
         </UFormField>
-        <UTable
-          :data="filteredAssociations"
-          :columns="associationColumns"
-        >
-          <template #name-cell="{ row }">
-            <span>{{ row.original.member?.name || row.original.userId }}</span>
-            <UBadge
-              v-if="!row.original.active"
-              label="inactive"
-              color="neutral"
-              variant="subtle"
-              class="ml-2"
-            />
-          </template>
-          <template #firstName-cell="{ row }">
-            {{ row.original.member?.firstName || '—' }}
-          </template>
-          <template #lastName-cell="{ row }">
-            {{ row.original.member?.lastName || '—' }}
-          </template>
-          <template #title-cell="{ row }">
-            {{ row.original.member?.title || '—' }}
-          </template>
-          <template #email-cell="{ row }">
-            {{ row.original.member?.email || '—' }}
-          </template>
-          <template #authority-cell="{ row }">
-            <UBadge
-              v-if="row.original.isAuthority"
-              label="Primary"
-              color="primary"
-              variant="subtle"
-            />
-          </template>
-          <template #actions-cell="{ row }">
-            <UTooltip text="Remove this school association">
-              <UButton
-                icon="i-lucide-trash-2"
-                color="error"
-                variant="ghost"
-                :loading="saving"
-                @click="removeAssociation(row.original)"
+        <HorizontalScroll>
+          <UTable
+            :data="filteredAssociations"
+            :columns="associationColumns"
+          >
+            <template #name-cell="{ row }">
+              <span>{{ row.original.member?.name || row.original.userId }}</span>
+              <UBadge
+                v-if="!row.original.active"
+                label="inactive"
+                color="neutral"
+                variant="subtle"
+                class="ml-2"
               />
-            </UTooltip>
-          </template>
-        </UTable>
+            </template>
+            <template #firstName-cell="{ row }">
+              {{ row.original.member?.firstName || '—' }}
+            </template>
+            <template #lastName-cell="{ row }">
+              {{ row.original.member?.lastName || '—' }}
+            </template>
+            <template #title-cell="{ row }">
+              {{ row.original.member?.title || '—' }}
+            </template>
+            <template #email-cell="{ row }">
+              {{ row.original.member?.email || '—' }}
+            </template>
+            <template #authority-cell="{ row }">
+              <UBadge
+                v-if="row.original.isAuthority"
+                label="Primary"
+                color="primary"
+                variant="subtle"
+              />
+            </template>
+            <template #actions-cell="{ row }">
+              <UTooltip text="Remove this school association">
+                <UButton
+                  icon="i-lucide-trash-2"
+                  color="error"
+                  variant="ghost"
+                  :loading="saving"
+                  @click="removeAssociation(row.original)"
+                />
+              </UTooltip>
+            </template>
+          </UTable>
+        </HorizontalScroll>
       </section>
       <section class="space-y-3 lg:col-span-2">
         <h3 class="font-medium">

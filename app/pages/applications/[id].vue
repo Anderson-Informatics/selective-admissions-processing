@@ -891,35 +891,37 @@ async function applyTemplate() {
               </ul>
             </template>
           </UAlert>
-          <UTable
-            :data="state.stages"
-            :columns="stageColumns"
-            class="border rounded-lg"
-          >
-            <template #order-cell="{ row }">
-              <UInput
-                v-model.number="row.original.order"
-                type="number"
-                class="w-20"
-              />
-            </template>
-            <template #role-cell="{ row }">
-              <USelect
-                v-model="row.original.role"
-                :items="roleItems"
-                class="w-32"
-              />
-            </template>
-            <template #routing-cell="{ row }">
-              <UButton
-                size="xs"
-                :label="selectedStage?.stageId === row.original.stageId ? 'Editing' : row.original.routingDraft?.enabled ? 'Configured' : 'Configure'"
-                :color="selectedStage?.stageId === row.original.stageId ? 'primary' : 'neutral'"
-                variant="soft"
-                @click="selectStage(row.index)"
-              />
-            </template>
-          </UTable>
+          <HorizontalScroll>
+            <UTable
+              :data="state.stages"
+              :columns="stageColumns"
+              class="border rounded-lg"
+            >
+              <template #order-cell="{ row }">
+                <UInput
+                  v-model.number="row.original.order"
+                  type="number"
+                  class="w-20"
+                />
+              </template>
+              <template #role-cell="{ row }">
+                <USelect
+                  v-model="row.original.role"
+                  :items="roleItems"
+                  class="w-32"
+                />
+              </template>
+              <template #routing-cell="{ row }">
+                <UButton
+                  size="xs"
+                  :label="selectedStage?.stageId === row.original.stageId ? 'Editing' : row.original.routingDraft?.enabled ? 'Configured' : 'Configure'"
+                  :color="selectedStage?.stageId === row.original.stageId ? 'primary' : 'neutral'"
+                  variant="soft"
+                  @click="selectStage(row.index)"
+                />
+              </template>
+            </UTable>
+          </HorizontalScroll>
         </section>
 
         <aside>

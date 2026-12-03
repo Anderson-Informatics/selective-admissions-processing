@@ -259,41 +259,43 @@ async function download(format: 'docx' | 'grouped-docx' | 'xlsx' | 'zip', allDay
         Showing {{ filteredRows.length }} of {{ roster.rows.length }} students<span v-if="selectedGroup"> · {{ selectedGroup }}</span>.
         Click a subgroup to filter; click it again to show all groups. Downloads include the full roster, regardless of table filters.
       </p>
-      <UTable
-        :data="filteredRows"
-        :columns="columns"
-        :ui="{ td: 'whitespace-normal min-w-32 align-top' }"
-        class="max-h-[65vh]"
-        sticky
-      >
-        <template #fullName-cell="{ row }">
-          <a
-            :href="`https://dpscd.submittable.com/submissions/${encodeURIComponent(row.original.submissionId)}`"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="text-primary hover:underline"
-          >
-            {{ row.original.fullName || 'Name unavailable' }}
-          </a>
-        </template>
-        <template #warnings-cell="{ row }">
-          <ul class="space-y-1 text-sm">
-            <li
-              v-for="notice in row.original.notices"
-              :key="notice"
-              class="text-info"
+      <HorizontalScroll>
+        <UTable
+          :data="filteredRows"
+          :columns="columns"
+          :ui="{ td: 'whitespace-normal min-w-32 align-top' }"
+          class="max-h-[65vh]"
+          sticky
+        >
+          <template #fullName-cell="{ row }">
+            <a
+              :href="`https://dpscd.submittable.com/submissions/${encodeURIComponent(row.original.submissionId)}`"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="text-primary hover:underline"
             >
-              {{ notice }}
-            </li><li
-              v-for="warning in row.original.warnings"
-              :key="warning"
-              class="text-warning"
-            >
-              {{ warning }}
-            </li>
-          </ul>
-        </template>
-      </UTable>
+              {{ row.original.fullName || 'Name unavailable' }}
+            </a>
+          </template>
+          <template #warnings-cell="{ row }">
+            <ul class="space-y-1 text-sm">
+              <li
+                v-for="notice in row.original.notices"
+                :key="notice"
+                class="text-info"
+              >
+                {{ notice }}
+              </li><li
+                v-for="warning in row.original.warnings"
+                :key="warning"
+                class="text-warning"
+              >
+                {{ warning }}
+              </li>
+            </ul>
+          </template>
+        </UTable>
+      </HorizontalScroll>
       <p class="text-xs text-muted">
         Generated {{ formatDateTime(roster.generatedAt) }}. Word cards are alphabetized, six per page, with names and notices only. Grouped rosters list students by subgroup with blank Proctor cells for staff to fill in. ZIPs include both Word formats and the Excel roster. Sensitive downloads are disclosure-audited.
       </p>

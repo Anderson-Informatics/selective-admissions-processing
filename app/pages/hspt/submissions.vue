@@ -296,98 +296,100 @@ onBeforeUnmount(() => {
       Showing {{ data?.submissions.length || 0 }} of {{ data?.total || 0 }} submissions
     </p>
 
-    <UTable
-      :data="data?.submissions || []"
-      :columns="columns"
-      :get-row-id="row => row.submissionId"
-      :loading="status === 'pending'"
-      empty="No submissions found for the 9th Grade or Current High School applications."
-      class="border rounded-lg mb-4"
-    >
-      <template #submissionIdInt-cell="{ row }">
-        {{ row.original.submissionIdInt ?? '—' }}
-      </template>
+    <HorizontalScroll>
+      <UTable
+        :data="data?.submissions || []"
+        :columns="columns"
+        :get-row-id="row => row.submissionId"
+        :loading="status === 'pending'"
+        empty="No submissions found for the 9th Grade or Current High School applications."
+        class="border rounded-lg mb-4"
+      >
+        <template #submissionIdInt-cell="{ row }">
+          {{ row.original.submissionIdInt ?? '—' }}
+        </template>
 
-      <template #studentNumber-cell="{ row }">
-        {{ row.original.studentNumber || '—' }}
-      </template>
+        <template #studentNumber-cell="{ row }">
+          {{ row.original.studentNumber || '—' }}
+        </template>
 
-      <template #dpscd-cell="{ row }">
-        <UBadge
-          :label="row.original.dpscd ? 'DPSCD' : 'No'"
-          :color="row.original.dpscd ? 'primary' : 'neutral'"
-          variant="subtle"
-          :title="`DPSCD field: ${row.original.dpscdField || '—'}`"
-        />
-      </template>
+        <template #dpscd-cell="{ row }">
+          <UBadge
+            :label="row.original.dpscd ? 'DPSCD' : 'No'"
+            :color="row.original.dpscd ? 'primary' : 'neutral'"
+            variant="subtle"
+            :title="`DPSCD field: ${row.original.dpscdField || '—'}`"
+          />
+        </template>
 
-      <template #exam-cell="{ row }">
-        <UPopover
-          v-if="row.original.hspt"
-          mode="hover"
-          enable-touch
-          :open-delay="200"
-        >
-          <div class="text-sm cursor-help">
-            <span class="font-medium underline decoration-dotted underline-offset-2">{{ row.original.hspt.firstName }} {{ row.original.hspt.lastName }}</span>
-            <br>
-            <span class="text-xs text-muted">Overall {{ row.original.hspt.overall.toFixed(2) }}{{ row.original.hsptMatchType ? ` · ${row.original.hsptMatchType}` : '' }}</span>
-          </div>
+        <template #exam-cell="{ row }">
+          <UPopover
+            v-if="row.original.hspt"
+            mode="hover"
+            enable-touch
+            :open-delay="200"
+          >
+            <div class="text-sm cursor-help">
+              <span class="font-medium underline decoration-dotted underline-offset-2">{{ row.original.hspt.firstName }} {{ row.original.hspt.lastName }}</span>
+              <br>
+              <span class="text-xs text-muted">Overall {{ row.original.hspt.overall.toFixed(2) }}{{ row.original.hsptMatchType ? ` · ${row.original.hsptMatchType}` : '' }}</span>
+            </div>
 
-          <template #content>
-            <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 p-4 text-sm min-w-72">
-              <dt class="text-muted">
-                Result ID
-              </dt>
-              <dd>{{ row.original.hspt.resultId ?? '—' }}</dd>
-              <dt class="text-muted">
-                Name
-              </dt>
-              <dd>{{ row.original.hspt.firstName }} {{ row.original.hspt.lastName }}</dd>
-              <dt class="text-muted">
-                Birth
-              </dt>
-              <dd>{{ row.original.hspt.birth || '—' }}</dd>
-              <dt class="text-muted">
-                Overall
-              </dt>
-              <dd>{{ row.original.hspt.overall.toFixed(2) }}</dd>
-              <dt class="text-muted">
-                Match type
-              </dt>
-              <dd>{{ row.original.hsptMatchType || '—' }}</dd>
-            </dl>
-          </template>
-        </UPopover>
-        <UBadge
-          v-else
-          label="Unlinked"
-          color="warning"
-          variant="subtle"
-        />
-      </template>
+            <template #content>
+              <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 p-4 text-sm min-w-72">
+                <dt class="text-muted">
+                  Result ID
+                </dt>
+                <dd>{{ row.original.hspt.resultId ?? '—' }}</dd>
+                <dt class="text-muted">
+                  Name
+                </dt>
+                <dd>{{ row.original.hspt.firstName }} {{ row.original.hspt.lastName }}</dd>
+                <dt class="text-muted">
+                  Birth
+                </dt>
+                <dd>{{ row.original.hspt.birth || '—' }}</dd>
+                <dt class="text-muted">
+                  Overall
+                </dt>
+                <dd>{{ row.original.hspt.overall.toFixed(2) }}</dd>
+                <dt class="text-muted">
+                  Match type
+                </dt>
+                <dd>{{ row.original.hsptMatchType || '—' }}</dd>
+              </dl>
+            </template>
+          </UPopover>
+          <UBadge
+            v-else
+            label="Unlinked"
+            color="warning"
+            variant="subtle"
+          />
+        </template>
 
-      <template #actions-cell="{ row }">
-        <UButton
-          v-if="row.original.hsptResultId"
-          size="xs"
-          color="neutral"
-          variant="outline"
-          label="Unlink"
-          :loading="actionLoading.has(row.original.hsptResultId)"
-          @click="openUnlinkModal(row.original)"
-        />
-        <UButton
-          v-else
-          size="xs"
-          color="primary"
-          variant="outline"
-          label="Find result"
-          icon="i-lucide-search"
-          @click="openLinkSlideover(row.original)"
-        />
-      </template>
-    </UTable>
+        <template #actions-cell="{ row }">
+          <UButton
+            v-if="row.original.hsptResultId"
+            size="xs"
+            color="neutral"
+            variant="outline"
+            label="Unlink"
+            :loading="actionLoading.has(row.original.hsptResultId)"
+            @click="openUnlinkModal(row.original)"
+          />
+          <UButton
+            v-else
+            size="xs"
+            color="primary"
+            variant="outline"
+            label="Find result"
+            icon="i-lucide-search"
+            @click="openLinkSlideover(row.original)"
+          />
+        </template>
+      </UTable>
+    </HorizontalScroll>
 
     <div
       v-if="data?.submissions.length"

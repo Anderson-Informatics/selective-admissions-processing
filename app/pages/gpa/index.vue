@@ -112,6 +112,7 @@ const sourceItems: SelectItem[] = [
 ]
 const selectedStatus = ref('all')
 const selectedSource = ref('all')
+const selectedApplication = ref('all')
 const page = ref(1)
 const limit = 50
 
@@ -124,12 +125,27 @@ function applySearch() {
   search.value = searchInput.value.trim()
 }
 
-watch([selectedCycleId, selectedStatus, selectedSource, search, sorting], () => {
+watch([selectedCycleId, selectedStatus, selectedSource, selectedApplication, search, sorting], () => {
   page.value = 1
   expanded.value = {}
 }, { deep: true })
 
+watch(selectedCycleId, () => {
+  selectedApplication.value = 'all'
+})
+
 const requestFetch = useRequestFetch()
+const { data: applications } = useAsyncData<{ _id: string, name: string }[]>(
+  'gpa-applications',
+  (_nuxtApp, { signal }) => selectedCycleId.value
+    ? requestFetch(`/api/applications?cycleId=${selectedCycleId.value}`, { signal })
+    : Promise.resolve([]),
+  { default: () => [], watch: [selectedCycleId] }
+)
+const applicationItems = computed<SelectItem[]>(() => [
+  { label: 'All applications', value: 'all' },
+  ...(applications.value || []).map(app => ({ label: app.name, value: app._id }))
+])
 const { data, status, refresh } = useAsyncData<{
   records: GpaReviewItem[]
   total: number
@@ -150,9 +166,10 @@ const { data, status, refresh } = useAsyncData<{
     params.set('sortOrder', sorting.value[0]?.desc === false ? 'asc' : 'desc')
     if (selectedStatus.value !== 'all') params.set('gpaStatus', selectedStatus.value)
     if (selectedSource.value !== 'all') params.set('source', selectedSource.value)
+    if (selectedApplication.value !== 'all') params.set('applicationId', selectedApplication.value)
     return requestFetch(`/api/gpa?${params.toString()}`, { signal })
   },
-  { default: () => ({ records: [], total: 0, page: 1, limit }), watch: [selectedCycleId, selectedStatus, selectedSource, search, sorting, page] }
+  { default: () => ({ records: [], total: 0, page: 1, limit }), watch: [selectedCycleId, selectedStatus, selectedSource, selectedApplication, search, sorting, page] }
 )
 
 const totalPages = computed(() => Math.ceil((data.value?.total || 0) / limit))
@@ -553,6 +570,14 @@ function formatDate(value?: string) {
         />
       </UFormField>
 
+      <UFormField label="Application">
+        <USelect
+          v-model="selectedApplication"
+          :items="applicationItems"
+          class="w-full"
+        />
+      </UFormField>
+
       <div class="flex flex-wrap items-end gap-2">
         <UButton
           icon="i-lucide-download"
@@ -660,64 +685,65 @@ function formatDate(value?: string) {
       Loading GPA records...
     </div>
 
-    <UTable
-      v-else
-      v-model:sorting="sorting"
-      v-model:expanded="expanded"
-      :sorting-options="{ manualSorting: true }"
-      :loading="status === 'pending'"
-      :data="data?.records || []"
-      :columns="recordColumns"
-      :get-row-id="(row: GpaReviewItem) => row._id"
-      empty="No submissions found for the selected cycle and filters."
-    >
-      <template #expand-cell="{ row }">
-        <UButton
-          variant="ghost"
-          color="neutral"
-          size="xs"
-          :aria-label="row.getIsExpanded() ? 'Collapse GPA details' : 'Expand GPA details'"
-          :icon="row.getIsExpanded() ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'"
-          @click="row.toggleExpanded()"
-        />
-      </template>
-      <template #student-cell="{ row }">
-        <a
-          :href="`https://dpscd.submittable.com/submissions/${row.original.submissionId}`"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="font-medium text-primary hover:underline"
-        >
-          {{ row.original.student || row.original.submissionName || '—' }}
-        </a>
-      </template>
-      <template #gpaStatus-cell="{ row }">
-        <UBadge
-          :label="row.original.gpaStatus || 'Incomplete'"
-          :color="gpaStatusColor(row.original.gpaStatus)"
-          variant="subtle"
-        />
-      </template>
-      <template #resolvedSource-cell="{ row }">
-        {{ sourceLabel(row.original.resolvedSource) }}
-      </template>
-      <template #enrollmentConsidered-cell="{ row }">
-        {{ formatEnrollment(row.original) }}
-      </template>
-      <template #currentStageName-cell="{ row }">
-        <div class="max-w-64 whitespace-normal break-words">
-          <div class="font-medium">
-            {{ row.original.currentStageName || '—' }}
+    <HorizontalScroll v-if="!(status === 'pending' && !data?.records.length)">
+      <UTable
+        v-model:sorting="sorting"
+        v-model:expanded="expanded"
+        :sorting-options="{ manualSorting: true }"
+        :loading="status === 'pending'"
+        :data="data?.records || []"
+        :columns="recordColumns"
+        :get-row-id="(row: GpaReviewItem) => row._id"
+        empty="No submissions found for the selected cycle and filters."
+      >
+        <template #expand-cell="{ row }">
+          <UButton
+            variant="ghost"
+            color="neutral"
+            size="xs"
+            :aria-label="row.getIsExpanded() ? 'Collapse GPA details' : 'Expand GPA details'"
+            :icon="row.getIsExpanded() ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'"
+            @click="row.toggleExpanded()"
+          />
+        </template>
+        <template #student-cell="{ row }">
+          <a
+            :href="`https://dpscd.submittable.com/submissions/${row.original.submissionId}`"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="font-medium text-primary hover:underline"
+          >
+            {{ row.original.student || row.original.submissionName || '—' }}
+          </a>
+        </template>
+        <template #gpaStatus-cell="{ row }">
+          <UBadge
+            :label="row.original.gpaStatus || 'Incomplete'"
+            :color="gpaStatusColor(row.original.gpaStatus)"
+            variant="subtle"
+          />
+        </template>
+        <template #resolvedSource-cell="{ row }">
+          {{ sourceLabel(row.original.resolvedSource) }}
+        </template>
+        <template #enrollmentConsidered-cell="{ row }">
+          {{ formatEnrollment(row.original) }}
+        </template>
+        <template #currentStageName-cell="{ row }">
+          <div class="max-w-64 whitespace-normal break-words">
+            <div class="font-medium">
+              {{ row.original.currentStageName || '—' }}
+            </div>
+            <div class="text-sm text-muted">
+              {{ requiredGpaAction(row.original) }}
+            </div>
           </div>
-          <div class="text-sm text-muted">
-            {{ requiredGpaAction(row.original) }}
-          </div>
-        </div>
-      </template>
-      <template #expanded="{ row }">
-        <GpaReviewDetail :record="row.original" />
-      </template>
-    </UTable>
+        </template>
+        <template #expanded="{ row }">
+          <GpaReviewDetail :record="row.original" />
+        </template>
+      </UTable>
+    </HorizontalScroll>
 
     <div
       v-if="totalPages > 1"
@@ -765,57 +791,58 @@ function formatDate(value?: string) {
           />
         </template>
       </UAlert>
-      <UTable
-        v-else
-        :data="duplicateStudentNumbers"
-        :columns="duplicateColumns"
-        :get-row-id="(row: DuplicateStudentNumberItem) => row.submissionId"
-        :loading="duplicateStatus === 'pending'"
-        :empty="duplicateStatus === 'pending' ? 'Loading duplicate student numbers...' : 'No duplicate student numbers found.'"
-      >
-        <template #studentNumber-cell="{ row }">
-          <span class="font-medium">{{ row.original.studentNumber }}</span>
-        </template>
-        <template #duplicateCount-cell="{ row }">
-          <UBadge
-            :label="`${row.original.duplicateCount} matches`"
-            color="warning"
-            variant="subtle"
-          />
-        </template>
-        <template #student-cell="{ row }">
-          <a
-            :href="`https://dpscd.submittable.com/submissions/${row.original.submissionId}`"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="font-medium text-primary hover:underline"
-          >
-            {{ row.original.student || row.original.submissionIdInt || row.original.submissionId }}
-          </a>
-        </template>
-        <template #gpaStatus-cell="{ row }">
-          <UBadge
-            :label="row.original.gpaStatus || 'Incomplete'"
-            :color="gpaStatusColor(row.original.gpaStatus)"
-            variant="subtle"
-          />
-        </template>
-        <template #resolvedSource-cell="{ row }">
-          {{ sourceLabel(row.original.resolvedSource) }}
-        </template>
-        <template #applicationName-cell="{ row }">
-          {{ row.original.applicationName || '—' }}
-        </template>
-        <template #status-cell="{ row }">
-          {{ row.original.status || '—' }}
-        </template>
-        <template #currentStageName-cell="{ row }">
-          {{ row.original.currentStageName || '—' }}
-        </template>
-        <template #dpscdStudentName-cell="{ row }">
-          {{ row.original.dpscdStudentName || '—' }}
-        </template>
-      </UTable>
+      <HorizontalScroll v-if="!duplicateError">
+        <UTable
+          :data="duplicateStudentNumbers"
+          :columns="duplicateColumns"
+          :get-row-id="(row: DuplicateStudentNumberItem) => row.submissionId"
+          :loading="duplicateStatus === 'pending'"
+          :empty="duplicateStatus === 'pending' ? 'Loading duplicate student numbers...' : 'No duplicate student numbers found.'"
+        >
+          <template #studentNumber-cell="{ row }">
+            <span class="font-medium">{{ row.original.studentNumber }}</span>
+          </template>
+          <template #duplicateCount-cell="{ row }">
+            <UBadge
+              :label="`${row.original.duplicateCount} matches`"
+              color="warning"
+              variant="subtle"
+            />
+          </template>
+          <template #student-cell="{ row }">
+            <a
+              :href="`https://dpscd.submittable.com/submissions/${row.original.submissionId}`"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="font-medium text-primary hover:underline"
+            >
+              {{ row.original.student || row.original.submissionIdInt || row.original.submissionId }}
+            </a>
+          </template>
+          <template #gpaStatus-cell="{ row }">
+            <UBadge
+              :label="row.original.gpaStatus || 'Incomplete'"
+              :color="gpaStatusColor(row.original.gpaStatus)"
+              variant="subtle"
+            />
+          </template>
+          <template #resolvedSource-cell="{ row }">
+            {{ sourceLabel(row.original.resolvedSource) }}
+          </template>
+          <template #applicationName-cell="{ row }">
+            {{ row.original.applicationName || '—' }}
+          </template>
+          <template #status-cell="{ row }">
+            {{ row.original.status || '—' }}
+          </template>
+          <template #currentStageName-cell="{ row }">
+            {{ row.original.currentStageName || '—' }}
+          </template>
+          <template #dpscdStudentName-cell="{ row }">
+            {{ row.original.dpscdStudentName || '—' }}
+          </template>
+        </UTable>
+      </HorizontalScroll>
     </section>
 
     <UModal

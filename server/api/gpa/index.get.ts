@@ -42,6 +42,7 @@ export default defineEventHandler(async (event) => {
     search = '',
     gpaStatus = '',
     source = '',
+    applicationId = '',
     sortBy = 'student',
     sortOrder = 'asc',
     page = '1',
@@ -97,7 +98,7 @@ export default defineEventHandler(async (event) => {
   } }
 
   const [result] = await SubmissionModel.aggregate([
-    { $match: { cycleId, status: { $not: /^withdrawn$/i } } },
+    { $match: { cycleId, ...(applicationId ? { applicationId } : {}), status: { $not: /^withdrawn$/i } } },
     { $lookup: {
       from: GpaRecordModel.collection.name,
       let: { submissionId: '$submissionId', cycleId: '$cycleId' },

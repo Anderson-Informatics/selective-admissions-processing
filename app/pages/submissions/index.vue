@@ -322,65 +322,67 @@ const columns = [
         Showing {{ data?.submissions.length || 0 }} of {{ data?.total || 0 }} submissions
       </p>
 
-      <UTable
-        v-model:expanded="expanded"
-        :data="data?.submissions || []"
-        :columns="columns"
-        :loading="status === 'pending'"
-        :on-select="(_, row) => openSubmission(row)"
-        :get-row-id="(row: Submission) => row.submissionId"
-        empty="No submissions found. Extract data from the Jobs page first."
-        class="border rounded-lg mb-4"
-      >
-        <template #expand-cell="{ row }">
-          <UButton
-            variant="ghost"
-            color="neutral"
-            size="xs"
-            :icon="row.getIsExpanded() ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'"
-            @click="row.toggleExpanded()"
-          />
-        </template>
+      <HorizontalScroll>
+        <UTable
+          v-model:expanded="expanded"
+          :data="data?.submissions || []"
+          :columns="columns"
+          :loading="status === 'pending'"
+          :on-select="(_, row) => openSubmission(row)"
+          :get-row-id="(row: Submission) => row.submissionId"
+          empty="No submissions found. Extract data from the Jobs page first."
+          class="border rounded-lg mb-4"
+        >
+          <template #expand-cell="{ row }">
+            <UButton
+              variant="ghost"
+              color="neutral"
+              size="xs"
+              :icon="row.getIsExpanded() ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'"
+              @click="row.toggleExpanded()"
+            />
+          </template>
 
-        <template #fullName-cell="{ row }">
-          {{ row.original.mappedFields.FullName || '-' }}
-        </template>
+          <template #fullName-cell="{ row }">
+            {{ row.original.mappedFields.FullName || '-' }}
+          </template>
 
-        <template #firstName-cell="{ row }">
-          {{ row.original.mappedFields.FirstName || '-' }}
-        </template>
+          <template #firstName-cell="{ row }">
+            {{ row.original.mappedFields.FirstName || '-' }}
+          </template>
 
-        <template #lastName-cell="{ row }">
-          {{ row.original.mappedFields.LastName || '-' }}
-        </template>
+          <template #lastName-cell="{ row }">
+            {{ row.original.mappedFields.LastName || '-' }}
+          </template>
 
-        <template #currentStageName-cell="{ row }">
-          {{ row.original.currentStageName || '-' }}
-        </template>
+          <template #currentStageName-cell="{ row }">
+            {{ row.original.currentStageName || '-' }}
+          </template>
 
-        <template #status-cell="{ row }">
-          {{ row.original.status }}
-        </template>
+          <template #status-cell="{ row }">
+            {{ row.original.status }}
+          </template>
 
-        <template #completed-cell="{ row }">
-          {{ formatDateOnly(row.original.completedAt, '-') }}
-        </template>
+          <template #completed-cell="{ row }">
+            {{ formatDateOnly(row.original.completedAt, '-') }}
+          </template>
 
-        <template #entries-cell="{ row }">
-          {{ row.original.entryIds?.length || 0 }}
-        </template>
+          <template #entries-cell="{ row }">
+            {{ row.original.entryIds?.length || 0 }}
+          </template>
 
-        <template #reviews-cell="{ row }">
-          {{ row.original.completedReviewCount || 0 }}
-        </template>
+          <template #reviews-cell="{ row }">
+            {{ row.original.completedReviewCount || 0 }}
+          </template>
 
-        <template #expanded="{ row }">
-          <SubmissionReviews
-            :cycle-id="selectedCycleId"
-            :submission-id="row.original.submissionId"
-          />
-        </template>
-      </UTable>
+          <template #expanded="{ row }">
+            <SubmissionReviews
+              :cycle-id="selectedCycleId"
+              :submission-id="row.original.submissionId"
+            />
+          </template>
+        </UTable>
+      </HorizontalScroll>
 
       <div
         v-if="data?.submissions.length"

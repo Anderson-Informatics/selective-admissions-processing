@@ -611,111 +611,113 @@ const columns = computed<TableColumn<HSPTResult>[]>(() => selectedStatus.value =
       Showing {{ data?.results.length || 0 }} of {{ data?.total || 0 }} results
     </p>
 
-    <UTable
-      v-model:row-selection="rowSelection"
-      :data="data?.results || []"
-      :columns="columns"
-      :get-row-id="row => row._id"
-      :loading="status === 'pending'"
-      empty="No HSPT results. Upload a CSV to get started."
-      class="border rounded-lg mb-4"
-    >
-      <template #match-cell="{ row }">
-        <UPopover
-          v-if="row.original.linkedSubmissionId"
-          mode="hover"
-          enable-touch
-          :open-delay="200"
-        >
-          <div class="text-sm cursor-help">
-            <span class="font-medium underline decoration-dotted underline-offset-2">{{ row.original.submission?.mappedFields?.FullName || 'Potential match' }}</span>
-            <br>
-            <span class="text-xs text-muted">{{ row.original.matchType }}{{ row.original.matchScore !== undefined ? ` (${row.original.matchScore.toFixed(2)})` : '' }}</span>
+    <HorizontalScroll>
+      <UTable
+        v-model:row-selection="rowSelection"
+        :data="data?.results || []"
+        :columns="columns"
+        :get-row-id="row => row._id"
+        :loading="status === 'pending'"
+        empty="No HSPT results. Upload a CSV to get started."
+        class="border rounded-lg mb-4"
+      >
+        <template #match-cell="{ row }">
+          <UPopover
+            v-if="row.original.linkedSubmissionId"
+            mode="hover"
+            enable-touch
+            :open-delay="200"
+          >
+            <div class="text-sm cursor-help">
+              <span class="font-medium underline decoration-dotted underline-offset-2">{{ row.original.submission?.mappedFields?.FullName || 'Potential match' }}</span>
+              <br>
+              <span class="text-xs text-muted">{{ row.original.matchType }}{{ row.original.matchScore !== undefined ? ` (${row.original.matchScore.toFixed(2)})` : '' }}</span>
+            </div>
+
+            <template #content>
+              <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 p-4 text-sm min-w-72">
+                <dt class="text-muted">
+                  Submission ID
+                </dt>
+                <dd>{{ row.original.submission?.submissionIdInt ?? '—' }}</dd>
+                <dt class="text-muted">
+                  Student number
+                </dt>
+                <dd>{{ row.original.submission?.mappedFields?.StudentNumber || '—' }}</dd>
+                <dt class="text-muted">
+                  Full name
+                </dt>
+                <dd>{{ row.original.submission?.mappedFields?.FullName || '—' }}</dd>
+                <dt class="text-muted">
+                  First name
+                </dt>
+                <dd>{{ row.original.submission?.mappedFields?.FirstName || '—' }}</dd>
+                <dt class="text-muted">
+                  Last name
+                </dt>
+                <dd>{{ row.original.submission?.mappedFields?.LastName || '—' }}</dd>
+                <dt class="text-muted">
+                  DOB
+                </dt>
+                <dd>{{ row.original.submission?.mappedFields?.DOB || '—' }}</dd>
+              </dl>
+            </template>
+          </UPopover>
+          <span
+            v-else
+            class="text-sm text-muted"
+          >—</span>
+        </template>
+
+        <template #status-cell="{ row }">
+          <UBadge
+            :label="row.original.status"
+            :color="row.original.status === 'linked' ? 'success' : row.original.status === 'rejected' ? 'neutral' : 'warning'"
+            variant="subtle"
+          />
+        </template>
+
+        <template #actions-cell="{ row }">
+          <div class="flex gap-1">
+            <UButton
+              v-if="row.original.status === 'unlinked' && row.original.matchType"
+              size="xs"
+              color="success"
+              label="Accept"
+              :loading="actionLoading.has(row.original._id)"
+              @click="acceptFuzzy(row.original._id)"
+            />
+            <UButton
+              v-if="row.original.status === 'unlinked'"
+              size="xs"
+              color="neutral"
+              variant="outline"
+              label="Link"
+              :loading="actionLoading.has(row.original._id)"
+              @click="openLinkModal(row.original)"
+            />
+            <UButton
+              v-if="row.original.status === 'unlinked' && row.original.matchType"
+              size="xs"
+              color="error"
+              variant="outline"
+              label="Reject"
+              :loading="actionLoading.has(row.original._id)"
+              @click="rejectFuzzy(row.original._id)"
+            />
+            <UButton
+              v-if="row.original.status === 'linked'"
+              size="xs"
+              color="neutral"
+              variant="outline"
+              label="Unlink"
+              :loading="actionLoading.has(row.original._id)"
+              @click="openUnlinkModal(row.original)"
+            />
           </div>
-
-          <template #content>
-            <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 p-4 text-sm min-w-72">
-              <dt class="text-muted">
-                Submission ID
-              </dt>
-              <dd>{{ row.original.submission?.submissionIdInt ?? '—' }}</dd>
-              <dt class="text-muted">
-                Student number
-              </dt>
-              <dd>{{ row.original.submission?.mappedFields?.StudentNumber || '—' }}</dd>
-              <dt class="text-muted">
-                Full name
-              </dt>
-              <dd>{{ row.original.submission?.mappedFields?.FullName || '—' }}</dd>
-              <dt class="text-muted">
-                First name
-              </dt>
-              <dd>{{ row.original.submission?.mappedFields?.FirstName || '—' }}</dd>
-              <dt class="text-muted">
-                Last name
-              </dt>
-              <dd>{{ row.original.submission?.mappedFields?.LastName || '—' }}</dd>
-              <dt class="text-muted">
-                DOB
-              </dt>
-              <dd>{{ row.original.submission?.mappedFields?.DOB || '—' }}</dd>
-            </dl>
-          </template>
-        </UPopover>
-        <span
-          v-else
-          class="text-sm text-muted"
-        >—</span>
-      </template>
-
-      <template #status-cell="{ row }">
-        <UBadge
-          :label="row.original.status"
-          :color="row.original.status === 'linked' ? 'success' : row.original.status === 'rejected' ? 'neutral' : 'warning'"
-          variant="subtle"
-        />
-      </template>
-
-      <template #actions-cell="{ row }">
-        <div class="flex gap-1">
-          <UButton
-            v-if="row.original.status === 'unlinked' && row.original.matchType"
-            size="xs"
-            color="success"
-            label="Accept"
-            :loading="actionLoading.has(row.original._id)"
-            @click="acceptFuzzy(row.original._id)"
-          />
-          <UButton
-            v-if="row.original.status === 'unlinked'"
-            size="xs"
-            color="neutral"
-            variant="outline"
-            label="Link"
-            :loading="actionLoading.has(row.original._id)"
-            @click="openLinkModal(row.original)"
-          />
-          <UButton
-            v-if="row.original.status === 'unlinked' && row.original.matchType"
-            size="xs"
-            color="error"
-            variant="outline"
-            label="Reject"
-            :loading="actionLoading.has(row.original._id)"
-            @click="rejectFuzzy(row.original._id)"
-          />
-          <UButton
-            v-if="row.original.status === 'linked'"
-            size="xs"
-            color="neutral"
-            variant="outline"
-            label="Unlink"
-            :loading="actionLoading.has(row.original._id)"
-            @click="openUnlinkModal(row.original)"
-          />
-        </div>
-      </template>
-    </UTable>
+        </template>
+      </UTable>
+    </HorizontalScroll>
 
     <div
       v-if="data?.results.length"
