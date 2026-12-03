@@ -25,17 +25,18 @@ beforeEach(() => {
 })
 
 describe('GET /api/gpa/latest-import', () => {
-  it('queries the latest DPSCD import directly and returns only banner fields', async () => {
+  it('queries the latest DPSCD and HS-upload imports and returns banner fields', async () => {
     const summary = { status: 'completed', createdAt: '2026-11-18', result: { matched: 10, unmatched: 2, updated: 10 } }
     mocks.lean.mockResolvedValue(summary)
-    expect(await handler({})).toEqual(summary)
+    expect(await handler({})).toEqual({ dpscd: summary, hsUpload: summary })
     expect(mocks.findOne).toHaveBeenCalledWith({ cycleId: 'cycle-1', type: 'dpscd_gpa_import', parentJobId: { $exists: false } })
+    expect(mocks.findOne).toHaveBeenCalledWith({ cycleId: 'cycle-1', type: 'hs_gpa_import', parentJobId: { $exists: false } })
     expect(mocks.sort).toHaveBeenCalledWith({ createdAt: -1, _id: -1 })
     expect(mocks.select).toHaveBeenCalledWith('status createdAt result.matched result.unmatched result.updated')
   })
 
-  it('returns null when the cycle has no DPSCD import', async () => {
-    expect(await handler({})).toBeNull()
+  it('returns nulls when the cycle has no imports', async () => {
+    expect(await handler({})).toEqual({ dpscd: null, hsUpload: null })
   })
 
   it('requires a cycle and authentication', async () => {

@@ -85,6 +85,15 @@ describe('review completion evaluator', () => {
     })
   })
 
+  it('resolves an hs_upload DPSCD record as Complete without quarters, and Incomplete without a GPA', () => {
+    expect(resolveGpa(context({ gpa: { dpscd: { importSource: 'hs_upload', cumulativeGpa: 3.4 } } }))).toEqual({
+      status: 'Complete', cumulativeGpa: 3.4, source: 'dpscd'
+    })
+    expect(resolveGpa(context({ gpa: { dpscd: { importSource: 'hs_upload' } } }))).toEqual({
+      status: 'Incomplete', cumulativeGpa: null, source: null
+    })
+  })
+
   it('uses a completed Partial GPA review after full sources, before partial fallback statuses', () => {
     const partial = {
       stageId: 'partial', stageName: 'Partial GPA', status: 'complete', mappedData: { PartialGPA: '2.9' }

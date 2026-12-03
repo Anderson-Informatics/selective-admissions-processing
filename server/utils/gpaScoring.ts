@@ -123,12 +123,15 @@ export interface GpaMultiplierInput {
   semesters?: unknown
   /** DPSCD "Quarters Available" count. */
   quartersAvailable?: number | null
+  /** Provenance of the dpscd block; 'hs_upload' records have no quarters. */
+  dpscdImportSource?: string | null
 }
 
 export function deriveGpaMultiplier(input: GpaMultiplierInput, map: MultiplierMap = {}): number {
   if (input.resolvedSource === 'recording' && input.hasResolvedGpa) return 1
   if (input.resolvedSource === 'optIn' && input.hasResolvedGpa) return 1
   const quarters = input.quartersAvailable
+  if (input.resolvedSource === 'dpscd' && input.dpscdImportSource === 'hs_upload' && input.hasResolvedGpa) return 1
   if (input.resolvedSource === 'dpscd' && typeof quarters === 'number' && quarters >= 6) return 1
 
   const semestersMap = Object.fromEntries(
@@ -196,7 +199,7 @@ export function deriveGpaBonusEligible(input: GpaBonusEligibilityInput): boolean
   if (String(completion?.mappedData?.RequirementsSatisfied ?? '').trim().toLowerCase() === 'yes') return true
 
   const dpscd = input.gpa?.dpscd
-  if (dpscd && validBonusGpa(dpscd.cumulativeGpa) && typeof dpscd.quartersAvailable === 'number' && dpscd.quartersAvailable >= 6) {
+  if (dpscd && validBonusGpa(dpscd.cumulativeGpa) && (dpscd.importSource === 'hs_upload' || (typeof dpscd.quartersAvailable === 'number' && dpscd.quartersAvailable >= 6))) {
     return true
   }
 

@@ -60,11 +60,24 @@ const sections = computed<SourceSection[]>(() => {
       empty: !dpscd,
       isResolvedSource: record.resolvedSource === 'dpscd',
       fields: [
+        ...(dpscd?.importSource
+          ? [
+              { label: 'Import source', value: dpscd.importSource === 'hs_upload' ? 'HS GPA upload' : 'DPSCD API' },
+              { label: 'Source file', value: dpscd.sourceFile || '—' }
+            ]
+          : []),
         { label: 'Student number', value: dpscd?.studentNumber ?? '—' },
         { label: 'Name in import', value: dpscd?.studentName || '—' },
         { label: 'DOB', value: formatDateOnly(dpscd?.dob) },
         { label: 'Current school', value: dpscd ? `${shortSchoolName(dpscd.schoolName)}${dpscd.schoolNumber != null ? ` (${dpscd.schoolNumber})` : ''}` : '—', title: dpscd?.schoolName },
         { label: 'Grade level', value: dpscd?.gradeLevel ?? '—' },
+        ...(dpscd?.importSource === 'hs_upload'
+          ? [
+              { label: 'Grade entering', value: dpscd.gradeEntering ?? '—' },
+              { label: 'GPA (8–9)', value: dpscd.gpa89 ?? '—' },
+              { label: 'Overall HS GPA', value: dpscd.overallHsGpa ?? '—' }
+            ]
+          : []),
         { label: 'Enrollment dates', value: `${formatDateOnly(dpscd?.minimumEntryDate)} – ${formatDateOnly(dpscd?.latestExitDate)}` },
         { label: 'GPA', value: dpscd?.cumulativeGpa ?? '—' },
         { label: 'Quarters', value: dpscd?.quartersAvailable ?? '—' },

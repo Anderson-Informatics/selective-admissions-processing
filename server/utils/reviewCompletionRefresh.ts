@@ -178,7 +178,8 @@ export async function refreshReviewCompletion(options: RefreshOptions): Promise<
             resolvedSource: completion.resolvedGpa.source,
             hasResolvedGpa: completion.resolvedGpa.cumulativeGpa != null,
             semesters: partialReview?.mappedData?.Semesters,
-            quartersAvailable: gpaRecord?.dpscd?.quartersAvailable
+            quartersAvailable: gpaRecord?.dpscd?.quartersAvailable,
+            dpscdImportSource: gpaRecord?.dpscd?.importSource
           }, scoring.multiplierMap)
           const gpaBonusEligible = deriveGpaBonusEligible({
             reviews: submissionReviews as RoutingReview[],

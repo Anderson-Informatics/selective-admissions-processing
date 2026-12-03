@@ -25,6 +25,7 @@ export interface RoutingReview {
 export interface RoutingGpaRecord {
   dpscd?: {
     selectionIssue?: string
+    importSource?: string
     quartersAvailable?: number
     cumulativeGpa?: number
   }
@@ -209,9 +210,11 @@ export function resolveGpa(context: RoutingContext): ResolvedGpa {
     return { status: 'Complete', cumulativeGpa: recordedGpa, source: 'recording' }
   }
 
-  const dpscdGpa = validGpa(context.gpa?.dpscd?.cumulativeGpa)
-  const quarters = context.gpa?.dpscd?.quartersAvailable
-  if (dpscdGpa != null && typeof quarters === 'number' && quarters >= 6) {
+  const dpscd = context.gpa?.dpscd
+  const dpscdGpa = validGpa(dpscd?.cumulativeGpa)
+  const quarters = dpscd?.quartersAvailable
+  const hsUploadComplete = dpscd?.importSource === 'hs_upload'
+  if (dpscdGpa != null && (hsUploadComplete || (typeof quarters === 'number' && quarters >= 6))) {
     return { status: 'Complete', cumulativeGpa: dpscdGpa, source: 'dpscd' }
   }
 

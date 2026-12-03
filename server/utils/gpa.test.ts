@@ -61,6 +61,7 @@ beforeEach(() => {
   vi.spyOn(GpaRecordModel, 'deleteMany').mockResolvedValue({ deletedCount: 0 } as never)
   vi.spyOn(GpaRecordModel, 'countDocuments').mockResolvedValue(0)
   vi.spyOn(GpaUploadModel, 'findByIdAndUpdate').mockResolvedValue(null)
+  vi.spyOn(ApplicationModel, 'find').mockReturnValue({ select: () => ({ lean: async () => [] }) } as never)
 })
 
 describe('GPA ingestion', () => {
@@ -130,6 +131,29 @@ describe('GPA ingestion', () => {
     ])
     expect(GpaRecordModel.deleteMany).toHaveBeenCalledWith({ cycleId: 'cycle-1', submissionId: { $in: ['withdrawn-sub'] } })
     expect(result.warnings).toEqual([expect.stringContaining('skipped 1 withdrawn submission')])
+  })
+
+  it('skips submissions in HS-upload applications and stamps importSource', async () => {
+    vi.mocked(GpaUploadModel.findOne).mockResolvedValue({ _id: 'upload-1', cycleId: 'cycle-1', records: [
+      { STUDENT_NUMBER: 12345, gpa_cumulative: 3.5 },
+      { STUDENT_NUMBER: 22222, gpa_cumulative: 3.9 }
+    ] } as never)
+    vi.mocked(SubmissionModel.find).mockReturnValue({ select: () => ({ lean: async () => [
+      { submissionId: 'ninth-sub', applicationId: 'a1', mappedFields: { StudentNumber: '12345' } },
+      { submissionId: 'hs-sub', applicationId: 'a2', mappedFields: { StudentNumber: '22222' } }
+    ] }) } as never)
+    vi.mocked(ApplicationModel.find).mockReturnValue({ select: () => ({ lean: async () => [
+      { _id: 'a1', scoring: {} },
+      { _id: 'a2', scoring: { gpaImportSource: 'hs_upload' } }
+    ] }) } as never)
+
+    const result = await importDpscdGpaRecords('upload-1', 'job-1', vi.fn())
+
+    expect(result).toMatchObject({ matched: 1, skippedIneligible: 1, unmatched: 0 })
+    const operations = vi.mocked(GpaRecordModel.bulkWrite).mock.calls[0]![0] as Array<{ updateOne: { filter: { submissionId: string }, update: { $set: { dpscd: Record<string, unknown> } } } }>
+    expect(operations.map(operation => operation.updateOne.filter.submissionId)).toEqual(['ninth-sub'])
+    expect(operations[0]!.updateOne.update.$set.dpscd.importSource).toBe('dpscd_api')
+    expect(result.warnings).toEqual([expect.stringContaining('HS-upload application')])
   })
 
   it('does not add empty snapshots to legacy records and persists both new snapshots', () => {

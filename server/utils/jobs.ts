@@ -12,6 +12,7 @@ import { runValidationForCycle } from './validation'
 import { reconcileValidationLabelsForCycle } from './validationLabels'
 import { runCatchmentForCycle } from './catchment'
 import { commitOptInGpaUpload, importDpscdGpaRecords, previewOptInGpaUpload } from './gpa'
+import { importHsGpaUpload } from './hsGpaImport'
 import { syncGpaStatusLabels } from './gpaStatusLabels'
 import { syncGpaBonusLabel } from './gpaBonusLabelSync'
 import { clearWithdrawnStatusLabels } from './withdrawnStatusLabels'
@@ -29,6 +30,7 @@ export const JOB_TYPES: { value: JobType, label: string }[] = [
   { value: 'dpscd_gpa_import', label: 'DPSCD GPA import' },
   { value: 'optin_gpa_preview', label: 'Opt-In GPA preview' },
   { value: 'optin_gpa_commit', label: 'Opt-In GPA commit' },
+  { value: 'hs_gpa_import', label: 'HS GPA upload import' },
   { value: 'run_routing', label: 'Run routing' },
   { value: 'score_compilation', label: 'Score compilation' },
   { value: 'essay_begin_scoring', label: 'Essay — Begin Scoring' },
@@ -395,6 +397,12 @@ const jobHandlers: Record<JobType, (job: HydratedDocument<Job>, context: JobCont
 
   dpscd_gpa_import: async (job, { setProgress }) => {
     const result = await importDpscdGpaRecords(String(job.payload.uploadId), String(job._id), setProgress, job.payload.dryRun === true)
+    if (job.payload.dryRun !== true) await queueReviewCompletionRefresh(job)
+    return { result }
+  },
+
+  hs_gpa_import: async (job, { setProgress }) => {
+    const result = await importHsGpaUpload(String(job.payload.uploadId), String(job._id), setProgress, job.payload.dryRun === true)
     if (job.payload.dryRun !== true) await queueReviewCompletionRefresh(job)
     return { result }
   },

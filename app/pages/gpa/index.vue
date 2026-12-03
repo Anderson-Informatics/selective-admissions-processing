@@ -188,12 +188,13 @@ const { data: importSummary, refresh: refreshImportSummary } = useAsyncData(
   'gpa-latest-import',
   async (_nuxtApp, { signal }) => {
     const cycleId = selectedCycleId.value
-    const job = cycleId ? await requestFetch<ImportSummary | null>('/api/gpa/latest-import', { query: { cycleId }, signal }) : null
-    return { cycleId, job }
+    const jobs = cycleId ? await requestFetch<{ dpscd: ImportSummary | null, hsUpload: ImportSummary | null }>('/api/gpa/latest-import', { query: { cycleId }, signal }) : null
+    return { cycleId, jobs }
   },
   { server: false, lazy: true, watch: [selectedCycleId] }
 )
-const latestDpscdImport = computed(() => importSummary.value?.cycleId === selectedCycleId.value ? importSummary.value.job : null)
+const latestDpscdImport = computed(() => importSummary.value?.cycleId === selectedCycleId.value ? importSummary.value.jobs?.dpscd : null)
+const latestHsImport = computed(() => importSummary.value?.cycleId === selectedCycleId.value ? importSummary.value.jobs?.hsUpload : null)
 const showDuplicateStudentNumbers = computed(() => selectedSource.value === 'dpscd')
 const { data: duplicateReport, status: duplicateStatus, error: duplicateError, refresh: refreshDuplicates } = useAsyncData(
   'gpa-duplicates',
@@ -328,8 +329,107 @@ async function finishUpload() {
   await refreshGpaData()
 }
 
+// --- HS SIS upload modal ----------------------------------------------------
+
+interface HsUploadResult {
+  processed: number
+  matched: number
+  inserted: number
+  updated: number
+  unmatched: number
+  skippedWithdrawn: number
+  skippedIneligible: number
+  clearedWithdrawn?: number
+  warnings: string[]
+  errors: string[]
+}
+
+const hsModalOpen = ref(false)
+const hsStage = ref<'select' | 'importing' | 'complete' | 'failed'>('select')
+const hsFiles = ref<File[]>([])
+const hsUploadId = ref('')
+const hsProgress = ref(0)
+const hsMessage = ref('')
+const hsResult = ref<HsUploadResult | null>(null)
+const hsError = ref('')
+let hsPollTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearHsPoll() {
+  if (hsPollTimer) clearTimeout(hsPollTimer)
+  hsPollTimer = null
+}
+
+function openHsModal() {
+  clearHsPoll()
+  hsStage.value = 'select'
+  hsFiles.value = []
+  hsUploadId.value = ''
+  hsProgress.value = 0
+  hsMessage.value = ''
+  hsResult.value = null
+  hsError.value = ''
+  hsModalOpen.value = true
+}
+
+function selectHsFiles(event: Event) {
+  hsFiles.value = [...((event.target as HTMLInputElement).files || [])]
+}
+
+async function pollHsUpload() {
+  if (!hsUploadId.value) return
+  try {
+    const response = await $fetch<UploadStatusResponse>(`/api/gpa/hs/uploads/${hsUploadId.value}`)
+    hsProgress.value = response.job?.progress?.percent || 0
+    hsMessage.value = response.job?.progress?.message || ''
+
+    if (response.upload.status === 'completed') {
+      hsResult.value = (response.upload.result || null) as unknown as HsUploadResult | null
+      hsProgress.value = 100
+      hsStage.value = 'complete'
+      await refreshGpaData()
+      return
+    }
+    if (response.upload.status === 'failed' || response.job?.status === 'failed') {
+      hsError.value = response.upload.error || response.job?.error || 'HS GPA import failed'
+      hsStage.value = 'failed'
+      return
+    }
+
+    hsPollTimer = setTimeout(pollHsUpload, 1000)
+  } catch (error: unknown) {
+    hsError.value = (error as { data?: { statusMessage?: string } }).data?.statusMessage || 'Failed to check import progress'
+    hsStage.value = 'failed'
+  }
+}
+
+async function startHsUpload() {
+  if (!hsFiles.value.length || !selectedCycleId.value) return
+  const formData = new FormData()
+  formData.set('cycleId', selectedCycleId.value)
+  for (const file of hsFiles.value) formData.append('files', file)
+
+  hsStage.value = 'importing'
+  hsProgress.value = 0
+  hsMessage.value = 'Uploading CSV files'
+  try {
+    const response = await $fetch<{ uploadId: string }>('/api/gpa/hs/upload', { method: 'POST', body: formData })
+    hsUploadId.value = response.uploadId
+    await pollHsUpload()
+  } catch (error: unknown) {
+    hsError.value = (error as { data?: { statusMessage?: string } }).data?.statusMessage || 'Failed to start HS GPA import'
+    hsStage.value = 'failed'
+  }
+}
+
+async function finishHsUpload() {
+  clearHsPoll()
+  hsModalOpen.value = false
+  await refreshGpaData()
+}
+
 onBeforeUnmount(() => {
   clearUploadPoll()
+  clearHsPoll()
 })
 
 function rowStatusColor(status: PreviewRow['status']) {
@@ -470,6 +570,14 @@ function formatDate(value?: string) {
         >
           Upload Opt-In GPA files
         </UButton>
+        <UButton
+          icon="i-lucide-upload"
+          variant="outline"
+          :disabled="!selectedCycleId"
+          @click="openHsModal"
+        >
+          Upload HS GPA file
+        </UButton>
       </div>
     </div>
 
@@ -490,6 +598,27 @@ function formatDate(value?: string) {
           class="text-muted"
         >
           — {{ latestDpscdImport.result.matched ?? 0 }} matched, {{ latestDpscdImport.result.unmatched ?? 0 }} unmatched, {{ latestDpscdImport.result.updated ?? 0 }} updated
+        </span>
+      </div>
+    </UCard>
+
+    <UCard
+      v-if="latestHsImport"
+      class="mb-6"
+    >
+      <div class="flex flex-wrap items-center gap-3 text-sm">
+        <span class="font-medium">Latest HS GPA upload</span>
+        <UBadge
+          :label="latestHsImport.status"
+          :color="latestHsImport.status === 'completed' ? 'success' : latestHsImport.status === 'failed' ? 'error' : 'warning'"
+          variant="subtle"
+        />
+        <span class="text-muted">{{ formatDate(latestHsImport.createdAt) }}</span>
+        <span
+          v-if="latestHsImport.result"
+          class="text-muted"
+        >
+          — {{ latestHsImport.result.matched ?? 0 }} matched, {{ latestHsImport.result.unmatched ?? 0 }} unmatched, {{ latestHsImport.result.updated ?? 0 }} updated
         </span>
       </div>
     </UCard>
@@ -865,6 +994,96 @@ function formatDate(value?: string) {
             @click="uploadStage === 'complete' || uploadStage === 'failed' ? (finishUpload(), close()) : cancelUpload()"
           >
             {{ uploadStage === 'review' ? 'Cancel import' : 'Close' }}
+          </UButton>
+        </div>
+      </template>
+    </UModal>
+
+    <UModal
+      v-model:open="hsModalOpen"
+      title="Upload HS GPA file"
+      :ui="{ content: '!max-w-2xl' }"
+      @update:open="(open: boolean) => { if (!open) clearHsPoll() }"
+    >
+      <template #body>
+        <div v-if="hsStage === 'select'">
+          <UFormField label="SIS GPA export (.csv)">
+            <input
+              type="file"
+              multiple
+              accept=".csv"
+              class="block w-full text-sm"
+              @change="selectHsFiles"
+            >
+          </UFormField>
+          <p class="text-sm text-muted mt-3">
+            PowerSchool/SIS export with student_number, Simple_GPA_89, and Overall_GPA_HS columns. Only submissions in applications configured for HS upload are updated; existing DPSCD records on those submissions are overwritten.
+          </p>
+          <p
+            v-if="hsFiles.length"
+            class="text-sm mt-2"
+          >
+            {{ hsFiles.length }} file{{ hsFiles.length === 1 ? '' : 's' }} selected
+          </p>
+        </div>
+
+        <div v-else-if="hsStage === 'importing'">
+          <UProgress
+            :model-value="hsProgress"
+            :max="100"
+            class="mb-2"
+          />
+          <p class="text-sm text-muted">
+            {{ hsMessage || 'Processing...' }}
+          </p>
+        </div>
+
+        <div v-else-if="hsStage === 'complete' && hsResult">
+          <UAlert
+            color="success"
+            variant="subtle"
+            title="HS GPA import complete"
+            :description="`${hsResult.inserted + hsResult.updated} records written (${hsResult.inserted} new, ${hsResult.updated} updated), ${hsResult.matched} matched, ${hsResult.unmatched} unmatched, ${hsResult.skippedIneligible} in ineligible applications, ${hsResult.skippedWithdrawn} withdrawn skipped.`"
+          />
+          <pre
+            v-if="hsResult.warnings.length || hsResult.errors.length"
+            class="text-xs bg-muted p-4 rounded overflow-auto max-h-48 mt-4"
+          >{{ [...hsResult.errors, ...hsResult.warnings].join('\n') }}</pre>
+        </div>
+
+        <div v-else-if="hsStage === 'failed'">
+          <UAlert
+            color="error"
+            variant="subtle"
+            title="Import failed"
+            :description="hsError"
+          />
+        </div>
+      </template>
+
+      <template #footer>
+        <div class="flex gap-2">
+          <UButton
+            v-if="hsStage === 'select'"
+            :disabled="!hsFiles.length"
+            @click="startHsUpload"
+          >
+            Start import
+          </UButton>
+          <UButton
+            v-if="hsStage === 'complete' || hsStage === 'failed'"
+            color="neutral"
+            @click="finishHsUpload"
+          >
+            Done
+          </UButton>
+          <UButton
+            color="neutral"
+            variant="outline"
+            :disabled="hsStage === 'importing'"
+            @click="hsStage === 'complete' || hsStage === 'failed' ? finishHsUpload() : (clearHsPoll(), hsModalOpen = false)"
+          >
+            Close
           </UButton>
         </div>
       </template>

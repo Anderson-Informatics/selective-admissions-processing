@@ -12,12 +12,22 @@ export interface DpscdGpa {
   selectedSnapshot?: 'r1' | 'all'
   selectionIssue?: string
   selectedRound?: string
+  /** 'dpscd_api' (JSON ingestion) or 'hs_upload' (SIS CSV export). */
+  importSource?: 'dpscd_api' | 'hs_upload'
   studentNumber?: number
   studentName?: string
   dob?: Date
   schoolNumber?: number
   schoolName?: string
   gradeLevel?: number
+  /** Submission's mapped GradeEntering value (hs_upload). */
+  gradeEntering?: number
+  /** Simple_GPA_89 from the SIS export (hs_upload). */
+  gpa89?: number
+  /** Overall_GPA_HS from the SIS export (hs_upload). */
+  overallHsGpa?: number
+  /** Source CSV file name (hs_upload). */
+  sourceFile?: string
   minimumEntryDate?: Date
   latestExitDate?: Date
   quartersAvailable?: number
@@ -98,12 +108,17 @@ const gpaRecordSchema = new Schema<GpaRecord>({
     selectedSnapshot: String,
     selectionIssue: String,
     selectedRound: String,
+    importSource: String,
     studentNumber: Number,
     studentName: String,
     dob: Date,
     schoolNumber: Number,
     schoolName: String,
     gradeLevel: Number,
+    gradeEntering: Number,
+    gpa89: Number,
+    overallHsGpa: Number,
+    sourceFile: String,
     minimumEntryDate: Date,
     latestExitDate: Date,
     quartersAvailable: Number,

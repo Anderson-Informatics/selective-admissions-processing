@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { deriveGpaBonusEligible } from './gpaScoring'
+import { deriveGpaBonusEligible, deriveGpaMultiplier } from './gpaScoring'
 
 vi.mock('../models/Metadata', () => ({ MetadataModel: { findOne: vi.fn() } }))
 
@@ -60,6 +60,17 @@ describe('deriveGpaBonusEligible', () => {
     })).toBe(false)
   })
 
+  it('grants the bonus for a complete hs_upload DPSCD record', () => {
+    expect(deriveGpaBonusEligible({
+      reviews: [],
+      gpa: { dpscd: { importSource: 'hs_upload', cumulativeGpa: 3.6 } }
+    })).toBe(true)
+    expect(deriveGpaBonusEligible({
+      reviews: [],
+      gpa: { dpscd: { importSource: 'hs_upload' } }
+    })).toBe(false)
+  })
+
   it('requires an explicit yes for Opt-In enrollment terms', () => {
     expect(deriveGpaBonusEligible({
       reviews: [],
@@ -83,5 +94,15 @@ describe('deriveGpaBonusEligible', () => {
       ]
     }
     expect(deriveGpaBonusEligible(input)).toBe(false)
+  })
+})
+
+describe('deriveGpaMultiplier', () => {
+  it('returns 1 for a resolved hs_upload DPSCD record without quarters', () => {
+    expect(deriveGpaMultiplier({ resolvedSource: 'dpscd', hasResolvedGpa: true, dpscdImportSource: 'hs_upload' })).toBe(1)
+  })
+  it('still requires quarters for api-sourced DPSCD records', () => {
+    expect(deriveGpaMultiplier({ resolvedSource: 'dpscd', hasResolvedGpa: true, dpscdImportSource: 'dpscd_api', quartersAvailable: 5 })).toBe(0.8)
+    expect(deriveGpaMultiplier({ resolvedSource: 'dpscd', hasResolvedGpa: true, quartersAvailable: 6 })).toBe(1)
   })
 })

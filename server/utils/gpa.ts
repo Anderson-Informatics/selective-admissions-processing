@@ -11,11 +11,12 @@ import { SubmissionModel } from '../models/Submission'
 import { fetchSubmissionsForProject, type SubmittableClientConfig } from './submittable'
 import { mapWithConcurrency } from './concurrency'
 import { clearGpaRecordsForSubmissions } from './withdrawnGpa'
+import { loadGpaImportScope } from './gpaImportScope'
 import { isWithdrawnSubmission } from './submissionStatus'
 
 type ProgressFn = (update: Partial<JobProgress>) => Promise<void>
 
-const MAX_ISSUE_MESSAGES = 200
+export const MAX_ISSUE_MESSAGES = 200
 
 // ---------------------------------------------------------------------------
 // Submission labels / Opt-In resolution
@@ -93,7 +94,7 @@ export function parseDpscdBody(raw: string): { cycleId?: string, records: Record
   return { cycleId: envelope.cycleId == null ? undefined : String(envelope.cycleId), records: envelope.records as Record<string, unknown>[] }
 }
 
-function normalizeKey(key: string): string {
+export function normalizeKey(key: string): string {
   return key.toLowerCase().replace(/[^a-z0-9]/g, '')
 }
 
@@ -121,20 +122,20 @@ const DPSCD_DATE_FIELD_MAP: Record<string, 'dob' | 'minimumEntryDate' | 'latestE
   latestexitdate: 'latestExitDate'
 }
 
-function toInt(value: unknown): number | undefined {
+export function toInt(value: unknown): number | undefined {
   if (value == null || value === '') return undefined
   const n = Number(value)
   if (!Number.isFinite(n)) return undefined
   return Math.round(n)
 }
 
-function toFloat(value: unknown): number | undefined {
+export function toFloat(value: unknown): number | undefined {
   if (value == null || value === '') return undefined
   const n = Number(value)
   return Number.isFinite(n) ? n : undefined
 }
 
-function toDate(value: unknown): Date | undefined {
+export function toDate(value: unknown): Date | undefined {
   if (value == null || value === '') return undefined
   const date = value instanceof Date ? value : new Date(String(value))
   return Number.isNaN(date.getTime()) ? undefined : date
@@ -198,15 +199,21 @@ export function normalizeDpscdRecord(raw: Record<string, unknown>): NormalizedDp
   return out
 }
 
-interface SubmissionEntry {
+export function parseGradeEntering(value: unknown): number | undefined {
+  const match = /(\d+)/.exec(String(value ?? ''))
+  return match ? Number(match[1]) : undefined
+}
+
+export interface SubmissionEntry {
   submissionId: string
   submissionIdInt?: number
   studentNumber: string
   applicationId: string
   completedAt?: Date
+  gradeEntering?: number
 }
 
-interface SubmissionLookup {
+export interface SubmissionLookup {
   bySubmissionId: Map<string, SubmissionEntry>
   bySubmissionIdInt: Map<number, SubmissionEntry>
   byStudentNumber: Map<string, SubmissionEntry[]>
@@ -216,9 +223,9 @@ interface SubmissionLookup {
   withdrawnSubmissionIds: string[]
 }
 
-async function loadSubmissionLookup(cycleId: string): Promise<SubmissionLookup> {
+export async function loadSubmissionLookup(cycleId: string): Promise<SubmissionLookup> {
   const submissions = await SubmissionModel.find({ cycleId })
-    .select('submissionId submissionIdInt status mappedFields.StudentNumber applicationId completedAt')
+    .select('submissionId submissionIdInt status mappedFields.StudentNumber mappedFields.GradeEntering applicationId completedAt')
     .lean()
   const lookup: SubmissionLookup = {
     bySubmissionId: new Map(),
@@ -230,12 +237,14 @@ async function loadSubmissionLookup(cycleId: string): Promise<SubmissionLookup> 
     withdrawnSubmissionIds: []
   }
   for (const sub of submissions) {
+    const mapped = (sub.mappedFields || {}) as Record<string, unknown>
     const entry = {
       submissionId: sub.submissionId,
       submissionIdInt: sub.submissionIdInt,
       applicationId: String(sub.applicationId),
       completedAt: sub.completedAt,
-      studentNumber: String((sub.mappedFields as Record<string, unknown> | undefined)?.StudentNumber ?? '').trim()
+      studentNumber: String(mapped.StudentNumber ?? '').trim(),
+      gradeEntering: parseGradeEntering(mapped.GradeEntering)
     }
     if (isWithdrawnSubmission(sub)) {
       lookup.withdrawnSubmissionIds.push(sub.submissionId)
@@ -283,6 +292,7 @@ export interface DpscdImportResult {
   updated: number
   unmatched: number
   skippedWithdrawn: number
+  skippedIneligible?: number
   clearedWithdrawn?: number
   wouldClearWithdrawn?: number
   warnings: string[]
@@ -303,7 +313,7 @@ export async function importDpscdGpaRecords(
 
   try {
     await setProgress({ phase: 'matching', total: records.length, processed: 0, percent: 0, message: `Normalizing ${records.length} DPSCD records` })
-    const lookup = await loadSubmissionLookup(upload.cycleId)
+    const [lookup, importScope] = await Promise.all([loadSubmissionLookup(upload.cycleId), loadGpaImportScope(upload.cycleId)])
     const hasSnapshots = records.some(raw => raw && Object.keys(raw).some(key => /^(gpa|gpastatus|quartersavailable|quartersgr[678])(r1|all)$/.test(normalizeKey(key))))
     const applications = hasSnapshots ? await ApplicationModel.find({ cycleId: upload.cycleId }).select('rounds').lean() : []
     const roundsByApplication = new Map(applications.map(application => [String(application._id), application.rounds || []]))
@@ -349,6 +359,15 @@ export async function importDpscdGpaRecords(
         matches = lookup.byStudentNumber.get(String(record.studentNumber)) || []
       }
 
+      const ineligibleMatches = matches.filter(match => importScope.get(match.applicationId) === 'hs_upload')
+      if (ineligibleMatches.length) {
+        result.skippedIneligible = (result.skippedIneligible || 0) + ineligibleMatches.length
+        if (result.warnings.length < MAX_ISSUE_MESSAGES) {
+          result.warnings.push(`Record ${i + 1}: skipped ${ineligibleMatches.length} submission${ineligibleMatches.length === 1 ? '' : 's'} in an HS-upload application`)
+        }
+        matches = matches.filter(match => importScope.get(match.applicationId) !== 'hs_upload')
+      }
+
       const withdrawnMatches = dpscdWithdrawnMatches(record, lookup)
       if (withdrawnMatches.length) {
         result.skippedWithdrawn += withdrawnMatches.length
@@ -358,7 +377,7 @@ export async function importDpscdGpaRecords(
       }
 
       if (!matches.length) {
-        if (!withdrawnMatches.length) {
+        if (!withdrawnMatches.length && !ineligibleMatches.length) {
           result.unmatched += 1
           if (result.errors.length < MAX_ISSUE_MESSAGES) {
             result.errors.push(`Record ${i + 1}: no submission in cycle matched submissionId=${record.submissionId || '—'}, submissionIdInt=${record.submissionIdInt ?? '—'}, studentNumber=${record.studentNumber ?? '—'}`)
@@ -398,6 +417,7 @@ export async function importDpscdGpaRecords(
               $set: {
                 submissionIdInt: record.submissionIdInt ?? match.submissionIdInt,
                 dpscd: {
+                  importSource: 'dpscd_api',
                   studentNumber: record.studentNumber,
                   snapshots: record.snapshots,
                   selectedSnapshot: selected.selectedSnapshot,

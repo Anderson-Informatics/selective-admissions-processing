@@ -29,6 +29,7 @@ interface ScoringConfig {
   marygroveBonuses: { primary: number, secondary: number }
   internalForm: { formId: string, fields: Record<string, InternalFieldMapping> }
   gpaStatusLabels: Record<string, string>
+  gpaImportSource: 'dpscd_api' | 'hs_upload'
 }
 interface Application { _id: string, cycleId: string, name: string, type: string, projectId: string, initialFormId?: string, active: boolean, rounds?: ApplicationRound[], scoring?: Partial<ScoringConfig>, decisionScoring?: DecisionConfig, placementPathway?: string | null, stages: ReviewStage[] }
 interface Template { key: string, name: string, description?: string, draft?: boolean }
@@ -71,7 +72,8 @@ const emptyScoring = (): ScoringConfig => ({
   dpscdBonusPoints: 10,
   marygroveBonuses: { primary: 10, secondary: 5 },
   internalForm: { formId: '', fields: {} },
-  gpaStatusLabels: {}
+  gpaStatusLabels: {},
+  gpaImportSource: 'dpscd_api'
 })
 const decisionScoring = ref<DecisionConfig | null>(null)
 const state = reactive({ name: '', type: 'exam', active: true, rounds: [] as ApplicationRound[], stages: [] as ReviewStage[], scoring: emptyScoring(), placementPathway: null as string | null })
@@ -275,6 +277,10 @@ const pathwayItems: SelectItem[] = [
   { label: 'None', value: 'none' },
   { label: 'Score-based', value: 'score' },
   { label: 'Decision-based', value: 'decision' }
+]
+const gpaImportSourceItems: SelectItem[] = [
+  { label: 'DPSCD API', value: 'dpscd_api' },
+  { label: 'HS SIS upload', value: 'hs_upload' }
 ]
 const GPA_STATUS_ITEMS = [
   { label: 'Complete', value: 'Complete' },
@@ -651,6 +657,17 @@ async function applyTemplate() {
                 :items="componentItems"
                 value-key="value"
                 multiple
+                class="w-full"
+              />
+            </UFormField>
+            <UFormField
+              label="GPA import source"
+              help="Which GPA ingestion writes to this application's submissions. HS SIS upload applications are skipped by the DPSCD API import."
+            >
+              <USelect
+                v-model="state.scoring.gpaImportSource"
+                :items="gpaImportSourceItems"
+                value-key="value"
                 class="w-full"
               />
             </UFormField>

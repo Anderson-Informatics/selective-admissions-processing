@@ -26,6 +26,11 @@ export interface GpaReviewItem {
       selectedSnapshot?: 'r1' | 'all'
       selectedRound?: string
       selectionIssue?: string
+      importSource?: 'dpscd_api' | 'hs_upload'
+      sourceFile?: string
+      gradeEntering?: number
+      gpa89?: number
+      overallHsGpa?: number
       studentNumber?: number
       studentName?: string
       dob?: string

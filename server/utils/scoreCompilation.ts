@@ -68,6 +68,8 @@ export interface ScoringConfig {
   gpaStatusLabels?: Record<string, string>
   /** Stage names whose completed RequirementsSatisfied=Yes reviews grant the GPA bonus. */
   gpaBonusReviewStages?: string[]
+  /** Which GPA ingestion writes to this application's submissions (default 'dpscd_api'). */
+  gpaImportSource?: 'dpscd_api' | 'hs_upload'
 }
 
 const ALL_COMPONENTS: ScoreComponent[] = ['gpa', 'exam', 'essay', 'dpscdBonus', 'marygroveBonus']
@@ -107,7 +109,8 @@ export function normalizeScoringConfig(raw: unknown): ScoringConfig {
           formId: typeof internalForm.formId === 'string' ? internalForm.formId : undefined,
           fields: (internalForm.fields && typeof internalForm.fields === 'object' ? internalForm.fields : {}) as Record<string, InternalFieldMapping>
         } }
-      : {})
+      : {}),
+    gpaImportSource: config.gpaImportSource === 'hs_upload' ? 'hs_upload' : 'dpscd_api'
   }
 }
 
