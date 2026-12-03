@@ -1,0 +1,125 @@
+import { ApplicationModel } from '~~/server/models/Application'
+import { HSPTResultModel } from '~~/server/models/HSPTResult'
+import { SubmissionModel } from '~~/server/models/Submission'
+import { isExamHsApplicationName } from '~~/server/utils/examApplications'
+import { activeSubmissionFilter } from '~~/server/utils/submissionStatus'
+
+const DPSCD_YES = { 'mappedFields.DPSCD': /^yes$/i }
+const HAS_STUDENT_NUMBER = { 'mappedFields.StudentNumber': { $exists: true, $nin: [null, ''] } }
+
+export default defineEventHandler(async (event) => {
+  await connectDb()
+  await requireAuth(event)
+
+  const {
+    cycleId,
+    linked,
+    dpscd,
+    applicationId,
+    q,
+    page,
+    limit
+  } = getQuery(event) as {
+    cycleId?: string
+    linked?: string
+    dpscd?: string
+    applicationId?: string
+    q?: string
+    page?: string
+    limit?: string
+  }
+
+  if (!cycleId) {
+    throw createError({ statusCode: 400, statusMessage: 'cycleId is required' })
+  }
+
+  const applications = (await ApplicationModel.find({ cycleId }).select('name').lean())
+    .filter(application => isExamHsApplicationName(application.name))
+  const applicationIds = applications.map(application => String(application._id))
+
+  if (!applicationIds.length) {
+    return { submissions: [], total: 0, applications: [], page: 1, limit: Number(limit) || 25 }
+  }
+
+  const filter: Record<string, unknown> = {
+    cycleId,
+    applicationId: applicationId && applicationIds.includes(applicationId) ? applicationId : { $in: applicationIds },
+    ...activeSubmissionFilter()
+  }
+
+  if (linked === 'yes') {
+    filter.hsptResultId = { $exists: true, $nin: [null, ''] }
+  } else if (linked === 'no') {
+    filter.$or = [{ hsptResultId: { $exists: false } }, { hsptResultId: null }, { hsptResultId: '' }]
+  }
+
+  if (dpscd === 'yes') {
+    Object.assign(filter, DPSCD_YES, HAS_STUDENT_NUMBER)
+  } else if (dpscd === 'no') {
+    filter.$nor = [{ ...DPSCD_YES, ...HAS_STUDENT_NUMBER }]
+  }
+
+  const search = q?.trim()
+  if (search) {
+    const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const pattern = new RegExp(escaped, 'i')
+    const conditions: Record<string, unknown>[] = [
+      { 'mappedFields.FullName': pattern },
+      { 'mappedFields.FirstName': pattern },
+      { 'mappedFields.LastName': pattern },
+      { 'mappedFields.StudentNumber': pattern },
+      { submissionId: pattern }
+    ]
+    if (/^\d+$/.test(search)) conditions.push({ submissionIdInt: Number(search) })
+    filter.$and = [...(filter.$and as unknown[] || []), { $or: conditions }]
+  }
+
+  const pageNumber = Math.max(1, Number(page) || 1)
+  const pageSize = Math.min(100, Math.max(1, Number(limit) || 25))
+
+  const [submissions, total] = await Promise.all([
+    SubmissionModel.find(filter)
+      .select('submissionId submissionIdInt applicationId status mappedFields.FullName mappedFields.FirstName mappedFields.LastName mappedFields.DOB mappedFields.DPSCD mappedFields.StudentNumber hsptResultId hsptMatchType')
+      .sort({ 'mappedFields.FullName': 1 })
+      .skip((pageNumber - 1) * pageSize)
+      .limit(pageSize)
+      .lean(),
+    SubmissionModel.countDocuments(filter)
+  ])
+
+  const hsptIds = [...new Set(submissions.map(s => s.hsptResultId).filter((id): id is string => !!id))]
+  const hsptResults = hsptIds.length
+    ? await HSPTResultModel.find({ _id: { $in: hsptIds } })
+        .select('firstName lastName birth overall resultId status matchType').lean()
+    : []
+  const hsptById = new Map(hsptResults.map(result => [String(result._id), result]))
+  const applicationNameById = new Map(applications.map(application => [String(application._id), application.name]))
+
+  return {
+    submissions: submissions.map((submission) => {
+      const mapped = submission.mappedFields || {}
+      const studentNumber = String(mapped.StudentNumber || '').trim()
+      return {
+        submissionId: submission.submissionId,
+        submissionIdInt: submission.submissionIdInt,
+        applicationId: submission.applicationId,
+        applicationName: applicationNameById.get(submission.applicationId) || '',
+        status: submission.status,
+        fullName: String(mapped.FullName || submission.submissionId),
+        firstName: String(mapped.FirstName || ''),
+        lastName: String(mapped.LastName || ''),
+        dob: String(mapped.DOB || ''),
+        dpscdField: String(mapped.DPSCD || ''),
+        studentNumber,
+        dpscd: /^yes$/i.test(String(mapped.DPSCD || '').trim()) && !!studentNumber,
+        hsptResultId: submission.hsptResultId,
+        hsptMatchType: submission.hsptMatchType,
+        hspt: submission.hsptResultId ? hsptById.get(submission.hsptResultId) : undefined
+      }
+    }),
+    total,
+    applications: applications.map(application => ({ _id: String(application._id), name: application.name })),
+    page: pageNumber,
+    limit: pageSize
+  }
+})

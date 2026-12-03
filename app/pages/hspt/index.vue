@@ -530,6 +530,23 @@ const columns = computed<TableColumn<HSPTResult>[]>(() => selectedStatus.value =
       class="mb-6"
     />
 
+    <div class="flex gap-2 mb-6">
+      <UButton
+        label="Test Results"
+        icon="i-lucide-file-text"
+        color="primary"
+        variant="soft"
+        to="/hspt"
+      />
+      <UButton
+        label="Submissions"
+        icon="i-lucide-users"
+        color="neutral"
+        variant="outline"
+        to="/hspt/submissions"
+      />
+    </div>
+
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
       <UFormField label="Cycle">
         <USelect

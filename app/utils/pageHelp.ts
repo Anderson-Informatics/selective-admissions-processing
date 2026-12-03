@@ -56,6 +56,13 @@ export const pageHelp = {
     gettingStarted: 'Select the admission cycle, upload the CSV files, and review the preview before confirming. Then work through Needs Review and Unlinked results.',
     important: ['A suggested match is not proof that the test belongs to that applicant. Compare identifying details before accepting it.', 'Rejecting a match is about the test-to-applicant connection, not an admissions rejection. Confirming an import saves results; accepting or removing links changes which applicant those results belong to.']
   },
+  hsptSubmissions: {
+    title: 'HSPT Submission Linking',
+    purpose: 'Check which applicants in the 9th Grade and Current High School applications have a linked HSPT result, and link results from the submission side.',
+    tasks: ['Filter submissions by linked status, application, or DPSCD students.', 'Search by applicant name, date of birth, student number, or submission ID.', 'Select Find result on an unlinked submission to see unlinked test results ranked by name and date-of-birth similarity, then link one.', 'Unlink an incorrect result from a linked submission.'],
+    gettingStarted: 'Select the admission cycle, then filter to Unlinked to work through submissions missing a test result. Open Find result and compare the ranked candidates before linking.',
+    important: ['The DPSCD column requires the application DPSCD answer to be Yes and a student number to be present.', 'Results already suggested as fuzzy matches are managed on the Test Results view under Needs Review and do not appear as link candidates here.', 'Linking or unlinking changes which applicant a result belongs to; it does not move the submission between stages.']
+  },
   gpa: {
     title: 'GPA Records',
     purpose: 'Review every submission’s final GPA, source, enrollment evidence, current stage, and missing GPA information.',
@@ -174,6 +181,13 @@ export const pageHelp = {
     tasks: ['Select a cycle and test day to review labeled students from 9th Grade and Current HS applications only.', 'Open a student’s name to view their Submittable submission. Check missing reviews, mappings, languages, and overlapping accommodation needs.', 'Download six-per-page Word cards, a landscape Word Grouped Roster with blank Proctor cells, or an Excel roster for the selected day.', 'Use Download Selected Day ZIP for both Word formats and Excel, or Download All Days ZIP for both Word formats per day and a combined workbook.'],
     gettingStarted: 'Confirm IEP/504 and MLL labels in Exam Scheduling, refresh synced reviews and mappings, then select a test day here.',
     important: ['Suggested accommodation subgroups are separate from scheduling arrival groups; generation does not change labels, save room assignments, or send messages.', 'Legacy total subgroup limits are 7 for small-group-less-than-5 and 12 for small-group-less-than-10; staff must review suitability, especially overlapping IEP and language needs.', 'Incomplete reviews and no-accommodations students remain included. Unknown data is not treated as No; reviewed MLL language is used without silently substituting initial-form language.', 'Downloads regenerate from current synced data and are disclosure-audited. Keep these education records secure.']
+  },
+  reports: {
+    title: 'Reports & Exports',
+    purpose: 'View preconfigured reports for each application and download them as Excel files.',
+    tasks: ['Select an admission cycle, then choose a report from the list of available application reports.', 'Search within the report table or download it as an Excel workbook.', 'Use the Application column link to open the original submission in Submittable.'],
+    gettingStarted: 'Select a cycle; reports are offered automatically for each application that matches a configured report.',
+    important: ['Reports are generated from synced data — refresh submissions, reviews, or GPA data first if results look stale.', 'The Current HS roster shows the requested admission period plus an adjusted value: applicants whose HSPT date falls after the mid-year cutoff are moved to Fall unless they are HSPT exempt.', 'Downloads are disclosure-audited; keep exported education records secure.']
   },
   users: {
     title: 'User Management',

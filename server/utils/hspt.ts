@@ -27,7 +27,7 @@ function normalizeIdentifier(value: unknown): string {
   return String(value ?? '').trim()
 }
 
-function parseDate(value: string): { date: Date | null, raw: string, key: string } {
+export function parseDate(value: string): { date: Date | null, raw: string, key: string } {
   const input = (value || '').trim()
   const slashMatch = /^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/.exec(input)
   const isoMatch = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(input)
@@ -345,6 +345,45 @@ async function loadMatchContext(cycleId: string): Promise<MatchContext> {
   return { candidates, studentNumberByValue, submissionIdIntByValue }
 }
 
+export interface CandidateScore {
+  score: number
+  firstScore: number
+  lastScore: number
+  dobMatch: number
+  swapped: boolean
+  matchType: string
+}
+
+export function scoreResultAgainstCandidate(
+  input: { firstName: string, lastName: string, birth?: string },
+  candidate: { firstName: string, lastName: string, birthKey: string }
+): CandidateScore | null {
+  const normalFirstScore = similarity(input.firstName, candidate.firstName)
+  const normalLastScore = similarity(input.lastName, candidate.lastName)
+  const swappedFirstScore = similarity(input.firstName, candidate.lastName)
+  const swappedLastScore = similarity(input.lastName, candidate.firstName)
+  const swapped = swappedFirstScore + swappedLastScore > normalFirstScore + normalLastScore
+  const firstScore = swapped ? swappedFirstScore : normalFirstScore
+  const lastScore = swapped ? swappedLastScore : normalLastScore
+  if ((firstScore + lastScore) / 2 < 0.6) return null
+
+  const resultBirthKey = parseDate(input.birth || '').key
+  const dobMatch = resultBirthKey && candidate.birthKey && resultBirthKey === candidate.birthKey ? 1 : 0
+  const score = firstScore * 0.45 + lastScore * 0.45 + dobMatch * 0.1
+
+  const prefix = swapped ? 'Swapped ' : ''
+  const strongNames = firstScore >= 0.8 && lastScore >= 0.8
+  const matchType = strongNames && dobMatch === 1
+    ? `${prefix}Name+DOB`
+    : strongNames
+      ? `${prefix}Name`
+      : dobMatch === 1
+        ? `${prefix}Partial Name+DOB`
+        : `${prefix}Partial Name`
+
+  return { score, firstScore, lastScore, dobMatch, swapped, matchType }
+}
+
 function evaluateMatch(input: MatchInput, context: MatchContext, fuzzyThreshold: number): MatchEvaluation {
   const optCd = normalizeIdentifier(input.optCd)
   if (optCd) {
@@ -361,33 +400,13 @@ function evaluateMatch(input: MatchInput, context: MatchContext, fuzzyThreshold:
   let bestSubmissionId: string | undefined
   let bestScore = 0
   let bestType = ''
-  const resultBirthKey = parseDate(input.birth || '').key
 
   for (const candidate of context.candidates) {
-    const normalFirstScore = similarity(input.firstName, candidate.firstName)
-    const normalLastScore = similarity(input.lastName, candidate.lastName)
-    const swappedFirstScore = similarity(input.firstName, candidate.lastName)
-    const swappedLastScore = similarity(input.lastName, candidate.firstName)
-    const normalNameScore = normalFirstScore + normalLastScore
-    const swappedNameScore = swappedFirstScore + swappedLastScore
-    const swapped = swappedNameScore > normalNameScore
-    const firstScore = swapped ? swappedFirstScore : normalFirstScore
-    const lastScore = swapped ? swappedLastScore : normalLastScore
-    const averageNameScore = (firstScore + lastScore) / 2
-    if (averageNameScore < 0.6) continue
-
-    const dobMatch = resultBirthKey && candidate.birthKey && resultBirthKey === candidate.birthKey ? 1 : 0
-    const score = firstScore * 0.45 + lastScore * 0.45 + dobMatch * 0.1
-
-    if (score > bestScore) {
-      bestScore = score
+    const scored = scoreResultAgainstCandidate(input, candidate)
+    if (scored && scored.score > bestScore) {
+      bestScore = scored.score
       bestSubmissionId = candidate.submissionId
-      const prefix = swapped ? 'Swapped ' : ''
-      const strongNames = firstScore >= 0.8 && lastScore >= 0.8
-      if (strongNames && dobMatch === 1) bestType = `${prefix}Name+DOB`
-      else if (strongNames) bestType = `${prefix}Name`
-      else if (dobMatch === 1) bestType = `${prefix}Partial Name+DOB`
-      else bestType = `${prefix}Partial Name`
+      bestType = scored.matchType
     }
   }
 
