@@ -25,9 +25,33 @@ describe('roster documents', () => {
     expect(xml).toContain('w:color w:val="0000FF"')
     expect(xml).toContain('w:sz w:val="44"')
     expect(xml).toContain('MLL Language: Spanish')
-    expect(xml).not.toContain('Group F1')
+    expect(xml).toContain('Group F1 - spanish')
+    expect(xml).toContain('Submittable ID: 100')
     expect(xml).not.toContain('Extended time')
     if (count > 1) expect(xml.indexOf('Last00')).toBeLessThan(xml.indexOf(`Last${String(count - 1).padStart(2, '0')}`))
+  })
+
+  it('excludes No Accommodations students before paginating cards without changing the input', async () => {
+    const rows = students(7)
+    rows[0]!.finalGroup = 'No Accommodations'
+    rows[1]!.finalGroup = 'No Group Assigned'
+    rows[1]!.submissionIdInt = undefined
+    const xml = strFromU8(unzipSync(await buildIepRosterCards(rows))['word/document.xml']!)
+    expect(xml.match(/<w:tbl>/g)).toHaveLength(1)
+    expect(xml).not.toContain('Last00')
+    expect(xml).not.toContain('No Accommodations')
+    expect(xml).toContain('No Group Assigned')
+    expect(xml).toContain('Submittable ID: s1')
+    expect(rows).toHaveLength(7)
+    expect(rows[0]!.finalGroup).toBe('No Accommodations')
+  })
+
+  it('renders no cards when all students are in No Accommodations', async () => {
+    const rows = students(1)
+    rows[0]!.finalGroup = 'No Accommodations'
+    const xml = strFromU8(unzipSync(await buildIepRosterCards(rows))['word/document.xml']!)
+    expect(xml).not.toContain('<w:tbl>')
+    expect(xml).not.toContain('Last00')
   })
 
   it('writes the legacy columns, typed IDs/phones and literal cell values', async () => {
