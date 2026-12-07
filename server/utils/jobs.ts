@@ -39,7 +39,8 @@ export const JOB_TYPES: { value: JobType, label: string }[] = [
   { value: 'registration_sync', label: 'Registration sync' },
   { value: 'exam_schedule_finalize', label: 'Exam schedule — finalize & send' },
   { value: 'exam_schedule_reschedule', label: 'Exam schedule — reschedule no-shows' },
-  { value: 'editing_reminder_send', label: 'Editing follow-up — send reminders' }
+  { value: 'editing_reminder_send', label: 'Editing follow-up — send reminders' },
+  { value: 'bulk_label_apply', label: 'Bulk label apply' }
 ]
 
 interface HandlerResult {
@@ -554,6 +555,17 @@ const jobHandlers: Record<JobType, (job: HydratedDocument<Job>, context: JobCont
     const result = await runExamReschedule({
       cycleId: job.cycleId,
       payload: job.payload as { sessionLabelId?: string, sessionName?: string, nextSessionLabelId?: string, nextSessionName?: string },
+      setProgress,
+      submittable
+    })
+    return { result }
+  },
+
+  bulk_label_apply: async (job, { setProgress, submittable }) => {
+    const { runBulkLabelApply } = await import('./bulkLabelApply')
+    const result = await runBulkLabelApply({
+      submissionIds: job.payload.submissionIds || [],
+      labelIds: job.payload.labelIds || [],
       setProgress,
       submittable
     })

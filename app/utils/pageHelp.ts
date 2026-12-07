@@ -195,6 +195,13 @@ export const pageHelp = {
     tasks: ['Invite a new staff member by generating an invitation link and sending it to them manually.', 'Review pending invitations and revoke any that should no longer be usable.', 'Generate a password reset link for a user who requested one, and send it to them manually.', 'Disable an account or change a user\'s role when their access needs change.'],
     gettingStarted: 'Use the invite form to create an invitation link for a new user. Invited users are central office admins by default and can access everything except this page.',
     important: ['School representatives are Submittable identities, not site accounts. Affiliations do not grant access. Set a primary reviewer per school and cycle, with application overrides only when needed.', 'Invitation and reset links are shown once — copy them before leaving the page and deliver them through a trusted channel.', 'Only site admins can open this page. Keep at least one active site admin account at all times.']
+  },
+  bulkLabels: {
+    title: 'Bulk Labels',
+    purpose: 'Apply one or more Submittable labels to a list of submissions at once, without routing or opening each record.',
+    tasks: ['Paste submission IDs — numeric submission numbers or Submittable submission UUIDs, separated by lines, commas, or spaces.', 'Select one or more labels to apply, then queue a background job that adds them in Submittable.', 'Review the job result on the Jobs page and any IDs reported as unresolvable.'],
+    gettingStarted: 'Paste the list of submission IDs, pick the labels, and choose Apply labels. The page reports how many IDs were resolved and lists any that could not be matched.',
+    important: ['Applying labels writes to Submittable immediately when the queued job runs; there is no undo.', 'IDs that cannot be resolved are skipped, and labels Submittable does not confirm are reported per label in the job result.', 'Labels are added only — this page cannot remove labels from submissions.']
   }
 } satisfies Record<string, PageHelpContent>
 
