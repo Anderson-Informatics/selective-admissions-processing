@@ -1,27 +1,29 @@
-import { EXAM_GROUP_DEFS, formatSessionDateLong, groupLabelNames } from '~~/server/utils/examScheduling'
+import { EXAM_LOCATIONS, formatSessionDateLong, groupLabelNames, isExamLocation, type ExamLocation } from '~~/server/utils/examScheduling'
 import { computeSessionAssignment, loadExamScheduleContext, resolveGroupLabelIds } from '~~/server/utils/examSchedulingRun'
 
 export default defineEventHandler(async (event) => {
   await requireAuth(event)
   await connectDb()
-  const body = await readBody<{ cycleId?: string, sessionLabelId?: string }>(event)
+  const body = await readBody<{ cycleId?: string, sessionLabelId?: string, location?: string }>(event)
   if (!body.cycleId || !body.sessionLabelId) {
     throw createError({ statusCode: 400, statusMessage: 'cycleId and sessionLabelId are required' })
   }
+  const location: ExamLocation = isExamLocation(body.location) ? body.location : 'king'
 
   const context = await loadExamScheduleContext(body.cycleId)
   if (!context) throw createError({ statusCode: 404, statusMessage: 'Cycle not found' })
   const session = context.labels.find(label => label.externalId === body.sessionLabelId)
   if (!session) throw createError({ statusCode: 404, statusMessage: 'Session label not found' })
 
-  const result = await computeSessionAssignment(context, body.sessionLabelId)
+  const result = await computeSessionAssignment(context, body.sessionLabelId, [], location)
   const usedGroupKeys = Object.keys(result.groups).filter(key => result.groups[key]!.length > 0)
-  const { missing } = resolveGroupLabelIds(context, usedGroupKeys)
+  const { missing } = resolveGroupLabelIds(context, usedGroupKeys, location)
 
-  const rows = EXAM_GROUP_DEFS
+  const locationGroups = context.config.groups[location] || {}
+  const rows = EXAM_LOCATIONS[location].groupDefs
     .filter(def => (result.groups[def.key] || []).length > 0 || def.schedulable)
     .map((def) => {
-      const bounds = context.config.groups[def.key] || { min: 0, max: 0 }
+      const bounds = locationGroups[def.key] || { min: 0, max: 0 }
       const count = (result.groups[def.key] || []).length
       return {
         key: def.key,

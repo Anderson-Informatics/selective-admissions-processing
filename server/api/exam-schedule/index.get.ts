@@ -1,7 +1,7 @@
 import { CycleModel } from '~~/server/models/Cycle'
 import { MetadataModel } from '~~/server/models/Metadata'
 import { SubmissionModel } from '~~/server/models/Submission'
-import { detectSessions, EXAM_GROUP_DEFS, examSeasonYear, formatSessionDateShort, normalizeExamSchedulingConfig, resolveSessionDate } from '~~/server/utils/examScheduling'
+import { detectSessions, EXAM_LOCATIONS, examSeasonYear, formatSessionDateShort, normalizeExamSchedulingConfig, resolveSessionDate } from '~~/server/utils/examScheduling'
 
 export default defineEventHandler(async (event) => {
   await requireAuth(event)
@@ -27,6 +27,10 @@ export default defineEventHandler(async (event) => {
     cycleId: String(cycle._id),
     config,
     sessions,
-    groups: EXAM_GROUP_DEFS
+    locations: Object.values(EXAM_LOCATIONS).map(location => ({
+      key: location.key,
+      name: location.name,
+      groups: location.groupDefs
+    }))
   }
 })

@@ -19,7 +19,7 @@ beforeEach(() => {
 describe('exam finalize worker preflight', () => {
   it('checks the session plus queued members before any external side effects', async () => {
     await expect(runExamScheduleFinalize({ cycleId: 'cycle', payload: { sessionLabelId: 'session', templateId: 'template', assignments: { queued: 'IEP504' } } })).rejects.toThrow('Required IEP/504 Completion review forms are missing')
-    expect(mocks.compute).toHaveBeenCalledWith(expect.anything(), 'session', ['queued'])
+    expect(mocks.compute).toHaveBeenCalledWith(expect.anything(), 'session', ['queued'], 'king')
     expect(mocks.template).not.toHaveBeenCalled()
     expect(mocks.labels).not.toHaveBeenCalled()
     expect(mocks.message).not.toHaveBeenCalled()

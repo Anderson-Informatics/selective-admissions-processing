@@ -51,6 +51,7 @@ export interface Job {
     force?: boolean
     sessionLabelId?: string
     sessionName?: string
+    location?: string
     nextSessionLabelId?: string
     nextSessionName?: string
     templateId?: string

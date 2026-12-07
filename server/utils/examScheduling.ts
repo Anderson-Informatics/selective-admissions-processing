@@ -1,13 +1,14 @@
 import { isWithdrawnSubmission } from './submissionStatus'
 
 export type ExamEntrance = 'Main Entrance' | 'Performing Arts'
+export type ExamLocation = 'king' | 'mumford'
 
 export interface ExamGroupDef {
   key: string
   name: string
   examLetter?: string
   colorKey?: 'green' | 'blue' | 'white' | 'red'
-  entrance: ExamEntrance
+  entrance: string
   arrivalTime: string
   /** Participates in min/max balancing for the general pool. */
   schedulable?: boolean
@@ -15,7 +16,7 @@ export interface ExamGroupDef {
   overflow?: boolean
 }
 
-export const EXAM_GROUP_DEFS: ExamGroupDef[] = [
+const KING_GROUP_DEFS: ExamGroupDef[] = [
   { key: 'RED', name: 'IEP/504 – Review Incomplete', colorKey: 'red', entrance: 'Performing Arts', arrivalTime: '8:30 a.m.' },
   { key: 'IEP504', name: 'IEP/504', colorKey: 'white', entrance: 'Performing Arts', arrivalTime: '8:30 a.m.' },
   { key: 'MLL', name: 'MLL', colorKey: 'white', entrance: 'Performing Arts', arrivalTime: '8:30 a.m.' },
@@ -31,6 +32,83 @@ export const EXAM_GROUP_DEFS: ExamGroupDef[] = [
   { key: 'G', name: 'Exam G (Performing Arts)', examLetter: 'G', entrance: 'Performing Arts', arrivalTime: '11:00 a.m.', schedulable: true },
   { key: 'H', name: 'Exam H — Overflow (Performing Arts)', examLetter: 'H', entrance: 'Performing Arts', arrivalTime: '11:20 a.m.', overflow: true }
 ]
+
+const MUMFORD_GROUP_DEFS: ExamGroupDef[] = [
+  { key: 'RED', name: 'IEP/504 – Review Incomplete', colorKey: 'red', entrance: 'Main Entrance', arrivalTime: '4:00 p.m.' },
+  { key: 'IEP504', name: 'IEP/504', colorKey: 'white', entrance: 'Main Entrance', arrivalTime: '4:00 p.m.' },
+  { key: 'MLL', name: 'MLL', colorKey: 'white', entrance: 'Main Entrance', arrivalTime: '4:00 p.m.' },
+  { key: 'A', name: 'Exam A', examLetter: 'A', entrance: 'Main Entrance', arrivalTime: '4:20 p.m.', schedulable: true },
+  { key: 'B', name: 'Exam B', examLetter: 'B', entrance: 'Main Entrance', arrivalTime: '4:50 p.m.', schedulable: true },
+  { key: 'C', name: 'Exam C', examLetter: 'C', entrance: 'Main Entrance', arrivalTime: '5:10 p.m.', schedulable: true },
+  { key: 'D', name: 'Exam D', examLetter: 'D', entrance: 'Main Entrance', arrivalTime: '5:30 p.m.', schedulable: true },
+  { key: 'E', name: 'Exam E', examLetter: 'E', entrance: 'Main Entrance', arrivalTime: '5:45 p.m.', schedulable: true },
+  { key: 'F', name: 'Exam F — Overflow', examLetter: 'F', entrance: 'Main Entrance', arrivalTime: '5:45 p.m.', overflow: true }
+]
+
+const POLICY_LINE = 'Please review the following policies prior to arrival.'
+
+export interface ExamEntranceDetails {
+  /** Authored markup for html-mode merge rendering. */
+  html: string
+  /** Plain-text variant for subjects and text-mode rendering. */
+  text: string
+}
+
+export const EXAM_ENTRANCE_DETAILS: Record<ExamEntrance, ExamEntranceDetails> = {
+  'Main Entrance': {
+    html: `<p><strong>${POLICY_LINE}</strong></p>`
+      + '<blockquote><p style="font-size: 1.15em;">You will enter the building at the <strong>Main Entrance</strong>, which is in the center of the building, where you can see the flagpoles.</p></blockquote>'
+      + '<p><strong>Building Entry</strong> — Students should enter through the Main Entrance. You can enter the campus from Lafayette, McDougall or Larned. Park in the parking lot closest to the building.</p>',
+    text: `${POLICY_LINE}\n\nYou will enter the building at the Main Entrance, which is in the center of the building, where you can see the flagpoles.\n\nBuilding Entry — Students should enter through the Main Entrance. You can enter the campus from Lafayette, McDougall or Larned. Park in the parking lot closest to the building.`
+  },
+  'Performing Arts': {
+    html: `<p><strong>${POLICY_LINE}</strong></p>`
+      + '<blockquote><p style="font-size: 1.15em;">You will enter the building at the <strong>Performing Arts Entrance</strong>, which is near the intersection of McDougall and Lafayette.</p></blockquote>'
+      + '<p><strong>Building Entry</strong> — Students should enter through the Performing Arts entrance, near the intersection of McDougall and Lafayette. You can enter from either street. Park in the parking lot closest to the building.</p>',
+    text: `${POLICY_LINE}\n\nYou will enter the building at the Performing Arts Entrance, which is near the intersection of McDougall and Lafayette.\n\nBuilding Entry — Students should enter through the Performing Arts entrance, near the intersection of McDougall and Lafayette. You can enter from either street. Park in the parking lot closest to the building.`
+  }
+}
+
+const MUMFORD_ENTRANCE_DETAILS: Record<string, ExamEntranceDetails> = {
+  'Main Entrance': {
+    html: `<p><strong>${POLICY_LINE}</strong></p>`
+      + '<blockquote><p style="font-size: 1.15em;">You will enter the building at the <strong>Main Entrance</strong>.</p></blockquote>'
+      + '<p><strong>Building Entry</strong> — Students should enter through the Main Entrance of Mumford High School.</p>',
+    text: `${POLICY_LINE}\n\nYou will enter the building at the Main Entrance.\n\nBuilding Entry — Students should enter through the Main Entrance of Mumford High School.`
+  }
+}
+
+export interface ExamLocationDef {
+  key: ExamLocation
+  name: string
+  groupDefs: ExamGroupDef[]
+  /** Group rescheduled no-shows fill first (then overflow). */
+  rescheduleGroupKey: string
+  entranceDetails: Record<string, ExamEntranceDetails>
+}
+
+export const EXAM_LOCATIONS: Record<ExamLocation, ExamLocationDef> = {
+  king: {
+    key: 'king',
+    name: 'King',
+    groupDefs: KING_GROUP_DEFS,
+    rescheduleGroupKey: 'G',
+    entranceDetails: EXAM_ENTRANCE_DETAILS
+  },
+  mumford: {
+    key: 'mumford',
+    name: 'Mumford',
+    groupDefs: MUMFORD_GROUP_DEFS,
+    rescheduleGroupKey: 'E',
+    entranceDetails: MUMFORD_ENTRANCE_DETAILS
+  }
+}
+
+export const EXAM_GROUP_DEFS: ExamGroupDef[] = KING_GROUP_DEFS
+
+export function isExamLocation(value: unknown): value is ExamLocation {
+  return typeof value === 'string' && value in EXAM_LOCATIONS
+}
 
 export const HSPT_TAKEN_LABEL_NAME = 'HSPT Taken'
 export const RESCHEDULE_LABEL_NAME = '00-Reschedule Exam'
@@ -59,6 +137,8 @@ export interface ExamScheduleRecord {
   sessionName: string
   generatedAt: string
   assignments: Record<string, string>
+  /** Location whose group defs produced these assignments; defaults to 'king' for legacy records. */
+  location?: ExamLocation
 }
 
 export type ExamDurationCategory = 'iep504' | 'mll' | 'general'
@@ -76,7 +156,8 @@ export interface ExamSchedulingConfig {
   messageTemplateId?: string
   testSubmissionId?: string
   colorLabels: Record<'green' | 'blue' | 'white' | 'red', string>
-  groups: Record<string, ExamGroupBounds>
+  /** Per-location group bounds/notes, keyed by ExamLocation then group key. */
+  groups: Record<ExamLocation, Record<string, ExamGroupBounds>>
   schedules: Record<string, ExamScheduleRecord>
   /** Merge-facing test-duration boilerplate per group category. */
   testDurations: Record<ExamDurationCategory, string>
@@ -93,18 +174,28 @@ export const DEFAULT_TEST_SUBMISSION_ID = 'f855c80a-798b-4c4e-bdc7-8e04cae87f12'
 
 export function normalizeExamSchedulingConfig(raw?: Record<string, unknown> | null): ExamSchedulingConfig {
   const input = raw || {}
-  const groups: Record<string, ExamGroupBounds> = {}
-  const rawGroups = (input.groups && typeof input.groups === 'object' ? input.groups : {}) as Record<string, Record<string, unknown>>
-  for (const def of EXAM_GROUP_DEFS) {
-    const raw = rawGroups[def.key] || {}
-    const defaults = def.schedulable
-      ? (def.examLetter === 'A' ? { min: 50, max: 70 } : { min: 60, max: 80 })
-      : { min: 0, max: 0 }
-    groups[def.key] = {
-      min: Number.isFinite(Number(raw.min)) ? Math.max(0, Number(raw.min)) : defaults.min,
-      max: Number.isFinite(Number(raw.max)) ? Math.max(0, Number(raw.max)) : defaults.max,
-      ...(typeof raw.note === 'string' && raw.note ? { note: raw.note } : {})
+  const rawGroups = (input.groups && typeof input.groups === 'object' ? input.groups : {}) as Record<string, unknown>
+  // Legacy configs stored a flat { groupKey: {min, max} } map — treat it as King's.
+  const legacyFlat = Object.values(rawGroups).some(value =>
+    value && typeof value === 'object' && ('min' in value || 'max' in value))
+  const groups = {} as Record<ExamLocation, Record<string, ExamGroupBounds>>
+  for (const locationDef of Object.values(EXAM_LOCATIONS)) {
+    const locationGroups: Record<string, ExamGroupBounds> = {}
+    const rawForLocation = (rawGroups[locationDef.key] && typeof rawGroups[locationDef.key] === 'object'
+      ? rawGroups[locationDef.key]
+      : (locationDef.key === 'king' && legacyFlat ? rawGroups : {})) as Record<string, Record<string, unknown>>
+    for (const def of locationDef.groupDefs) {
+      const raw = rawForLocation[def.key] || {}
+      const defaults = def.schedulable
+        ? (locationDef.key === 'king' && def.examLetter === 'A' ? { min: 50, max: 70 } : { min: 60, max: 80 })
+        : { min: 0, max: 0 }
+      locationGroups[def.key] = {
+        min: Number.isFinite(Number(raw.min)) ? Math.max(0, Number(raw.min)) : defaults.min,
+        max: Number.isFinite(Number(raw.max)) ? Math.max(0, Number(raw.max)) : defaults.max,
+        ...(typeof raw.note === 'string' && raw.note ? { note: raw.note } : {})
+      }
     }
+    groups[locationDef.key] = locationGroups
   }
   const rawColors = (input.colorLabels && typeof input.colorLabels === 'object' ? input.colorLabels : {}) as Record<string, unknown>
   const colorLabels = { ...DEFAULT_COLOR_LABELS } as ExamSchedulingConfig['colorLabels']
@@ -327,7 +418,8 @@ interface DetectedPreAssignment {
 
 function detectPreAssignment(
   labelNames: string[],
-  config: ExamSchedulingConfig
+  config: ExamSchedulingConfig,
+  groupDefs: ExamGroupDef[]
 ): DetectedPreAssignment {
   let examRegex: RegExp
   try {
@@ -344,10 +436,11 @@ function detectPreAssignment(
     }
   }
   if (!letter) return {}
-  const def = EXAM_GROUP_DEFS.find(group => group.examLetter === letter && group.schedulable)
-    || EXAM_GROUP_DEFS.find(group => group.examLetter === letter)
+  const def = groupDefs.find(group => group.examLetter === letter && group.schedulable)
+    || groupDefs.find(group => group.examLetter === letter)
   if (!def) return { letter }
-  if (letter >= 'A' && letter <= 'C') {
+  // Locations that split a letter into green/blue variants resolve via the color labels.
+  if (groupDefs.some(group => group.key === `${letter}-green`)) {
     const lowered = new Set(labelNames.map(name => name.trim().toLowerCase()))
     if (lowered.has(config.colorLabels.green.toLowerCase())) return { groupKey: `${letter}-green`, letter }
     if (lowered.has(config.colorLabels.blue.toLowerCase())) return { groupKey: `${letter}-blue`, letter }
@@ -372,10 +465,13 @@ export function assignGroups(input: {
   reviewsBySubmission: Map<string, ExamReviewInput[]>
   sessionLabelId: string
   config: ExamSchedulingConfig
+  location?: ExamLocation
   random?: () => number
   stages?: ExamReviewStage[]
 }): ExamAssignmentResult {
   const { config, sessionLabelId } = input
+  const locationDef = EXAM_LOCATIONS[input.location || 'king']
+  const groupDefs = locationDef.groupDefs
   const random = input.random || Math.random
   const labelNameById = new Map(input.labels.map(label => [label.externalId, label.name]))
   const diagnostics: string[] = []
@@ -385,7 +481,7 @@ export function assignGroups(input: {
   )
 
   const groups: Record<string, string[]> = {}
-  for (const def of EXAM_GROUP_DEFS) groups[def.key] = []
+  for (const def of groupDefs) groups[def.key] = []
   const assignments: Record<string, string> = {}
   const pool: SchedulableSubmission[] = []
 
@@ -420,7 +516,7 @@ export function assignGroups(input: {
       continue
     }
     const labelNames = (submission.labelIds || []).map(id => labelNameById.get(id) || '').filter(Boolean)
-    const pre = detectPreAssignment(labelNames, config)
+    const pre = detectPreAssignment(labelNames, config, groupDefs)
     if (pre.groupKey) {
       assign(submission.submissionId, pre.groupKey)
     } else {
@@ -429,10 +525,10 @@ export function assignGroups(input: {
     }
   }
 
-  // Rescheduled students take the last slot of the day: Exam G until its max, then Exam H.
-  const overflowDef = EXAM_GROUP_DEFS.find(def => def.overflow)!
-  const rescheduleGroupKey = 'G'
-  const rescheduleMax = config.groups[rescheduleGroupKey]?.max ?? 0
+  // Rescheduled students take the location's last schedulable slot, then overflow.
+  const overflowDef = groupDefs.find(def => def.overflow)!
+  const rescheduleGroupKey = locationDef.rescheduleGroupKey
+  const rescheduleMax = config.groups[locationDef.key]?.[rescheduleGroupKey]?.max ?? 0
   let rescheduledToOverflow = 0
   for (const submissionId of rescheduleIds) {
     if (groups[rescheduleGroupKey]!.length < rescheduleMax) assign(submissionId, rescheduleGroupKey)
@@ -442,17 +538,18 @@ export function assignGroups(input: {
     }
   }
   if (rescheduleIds.length) {
-    diagnostics.push(`${rescheduleIds.length} rescheduled submission(s) assigned to ${EXAM_GROUP_DEFS.find(def => def.key === rescheduleGroupKey)?.name}`
+    diagnostics.push(`${rescheduleIds.length} rescheduled submission(s) assigned to ${groupDefs.find(def => def.key === rescheduleGroupKey)?.name}`
       + (rescheduledToOverflow ? `; ${rescheduledToOverflow} overflowed to ${overflowDef.name}` : ''))
   }
 
   // Randomize the pool, fill each schedulable group to its min in order, then balance evenly to max.
   const shuffled = [...pool].sort(() => random() - 0.5)
-  const schedulable = EXAM_GROUP_DEFS.filter(def => def.schedulable)
+  const schedulable = groupDefs.filter(def => def.schedulable)
+  const locationGroups = config.groups[locationDef.key] || {}
   let cursor = 0
 
   for (const def of schedulable) {
-    const bounds = config.groups[def.key] || { min: 0, max: 0 }
+    const bounds = locationGroups[def.key] || { min: 0, max: 0 }
     while (cursor < shuffled.length && groups[def.key]!.length < bounds.min && groups[def.key]!.length < bounds.max) {
       assign(shuffled[cursor++]!.submissionId, def.key)
     }
@@ -462,16 +559,16 @@ export function assignGroups(input: {
   // min difference (mins 50/60 → balanced results like 54/64).
   while (cursor < shuffled.length) {
     const candidate = schedulable
-      .filter(def => groups[def.key]!.length < (config.groups[def.key]?.max ?? 0))
+      .filter(def => groups[def.key]!.length < (locationGroups[def.key]?.max ?? 0))
       .sort((a, b) =>
-        (groups[a.key]!.length - (config.groups[a.key]?.min ?? 0))
-        - (groups[b.key]!.length - (config.groups[b.key]?.min ?? 0))
+        (groups[a.key]!.length - (locationGroups[a.key]?.min ?? 0))
+        - (groups[b.key]!.length - (locationGroups[b.key]?.min ?? 0))
         || groups[a.key]!.length - groups[b.key]!.length)[0]
     if (!candidate) break
     assign(shuffled[cursor++]!.submissionId, candidate.key)
   }
 
-  const overflow = EXAM_GROUP_DEFS.find(def => def.overflow)!
+  const overflow = groupDefs.find(def => def.overflow)!
   let poolOverflow = 0
   for (; cursor < shuffled.length; cursor++) {
     assign(shuffled[cursor]!.submissionId, overflow.key)
@@ -482,7 +579,7 @@ export function assignGroups(input: {
   }
 
   for (const def of schedulable) {
-    const bounds = config.groups[def.key] || { min: 0, max: 0 }
+    const bounds = locationGroups[def.key] || { min: 0, max: 0 }
     const count = groups[def.key]!.length
     if (count < bounds.min) diagnostics.push(`${def.name}: ${count} assigned, below min ${bounds.min}`)
     if (count > bounds.max) diagnostics.push(`${def.name}: ${count} assigned, above max ${bounds.max}`)
@@ -558,30 +655,6 @@ export function formatSessionDateShort(sessionName: string, now?: Date, seasonYe
   return `${date.getMonth() + 1}/${date.getDate()}/${date.getFullYear()}`
 }
 
-export interface ExamEntranceDetails {
-  /** Authored markup for html-mode merge rendering. */
-  html: string
-  /** Plain-text variant for subjects and text-mode rendering. */
-  text: string
-}
-
-const POLICY_LINE = 'Please review the following policies prior to arrival.'
-
-export const EXAM_ENTRANCE_DETAILS: Record<ExamEntrance, ExamEntranceDetails> = {
-  'Main Entrance': {
-    html: `<p><strong>${POLICY_LINE}</strong></p>`
-      + '<blockquote><p style="font-size: 1.15em;">You will enter the building at the <strong>Main Entrance</strong>, which is in the center of the building, where you can see the flagpoles.</p></blockquote>'
-      + '<p><strong>Building Entry</strong> — Students should enter through the Main Entrance. You can enter the campus from Lafayette, McDougall or Larned. Park in the parking lot closest to the building.</p>',
-    text: `${POLICY_LINE}\n\nYou will enter the building at the Main Entrance, which is in the center of the building, where you can see the flagpoles.\n\nBuilding Entry — Students should enter through the Main Entrance. You can enter the campus from Lafayette, McDougall or Larned. Park in the parking lot closest to the building.`
-  },
-  'Performing Arts': {
-    html: `<p><strong>${POLICY_LINE}</strong></p>`
-      + '<blockquote><p style="font-size: 1.15em;">You will enter the building at the <strong>Performing Arts Entrance</strong>, which is near the intersection of McDougall and Lafayette.</p></blockquote>'
-      + '<p><strong>Building Entry</strong> — Students should enter through the Performing Arts entrance, near the intersection of McDougall and Lafayette. You can enter from either street. Park in the parking lot closest to the building.</p>',
-    text: `${POLICY_LINE}\n\nYou will enter the building at the Performing Arts Entrance, which is near the intersection of McDougall and Lafayette.\n\nBuilding Entry — Students should enter through the Performing Arts entrance, near the intersection of McDougall and Lafayette. You can enter from either street. Park in the parking lot closest to the building.`
-  }
-}
-
 export interface ExamSessionTokens {
   label: string
   arrivalTime: string
@@ -600,19 +673,21 @@ export function examSessionTokens(
   sessionName: string,
   config: ExamSchedulingConfig,
   now?: Date,
-  seasonYear?: number
+  seasonYear?: number,
+  location: ExamLocation = 'king'
 ): ExamSessionTokens {
-  const def = EXAM_GROUP_DEFS.find(group => group.key === groupKey)
+  const locationDef = EXAM_LOCATIONS[location]
+  const def = locationDef.groupDefs.find(group => group.key === groupKey)
   const primaryLabel = def?.examLetter
     ? examLabelName(def.examLetter, config)
     : (def?.colorKey ? config.colorLabels[def.colorKey] : '')
-  const details = def?.entrance ? EXAM_ENTRANCE_DETAILS[def.entrance] : undefined
+  const details = def?.entrance ? locationDef.entranceDetails[def.entrance] : undefined
   return {
     label: primaryLabel,
     arrivalTime: def?.arrivalTime || '',
     entrance: def?.entrance || '',
     date: formatSessionDateLong(sessionName, now, seasonYear),
-    note: (groupKey && config.groups[groupKey]?.note) || '',
+    note: (groupKey && config.groups[location]?.[groupKey]?.note) || '',
     location: details?.text || '',
     locationHtml: details?.html || '',
     testDuration: def ? (config.testDurations[groupDurationCategory(def.key)] || '') : ''
@@ -628,7 +703,7 @@ export function examSessionForSubmission(
 ): ExamSessionTokens | undefined {
   for (const record of Object.values(config.schedules || {})) {
     const groupKey = record.assignments?.[submissionId]
-    if (groupKey) return examSessionTokens(groupKey, record.sessionName, config, now, seasonYear)
+    if (groupKey) return examSessionTokens(groupKey, record.sessionName, config, now, seasonYear, record.location || 'king')
   }
   return undefined
 }

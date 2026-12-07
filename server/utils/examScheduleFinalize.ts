@@ -6,7 +6,7 @@ import { ReviewStageModel } from '../models/ReviewStage'
 import { SubmissionModel } from '../models/Submission'
 import type { Job, JobProgress } from '../models/Job'
 import { recordDisclosure } from './disclosureAudit'
-import { examSessionTokens } from './examScheduling'
+import { examSessionTokens, isExamLocation, type ExamLocation } from './examScheduling'
 import { computeSessionAssignment, loadExamScheduleContext, resolveGroupLabelIds } from './examSchedulingRun'
 import { renderMergeFields } from './routingActions'
 import { buildRoutingContext, loadListOptionLabels, loadResponseLibraries } from './routingRun'
@@ -19,6 +19,7 @@ interface FinalizePayload {
   sessionName?: string
   templateId?: string
   assignments?: Record<string, string>
+  location?: string
 }
 
 export async function runExamScheduleFinalize(options: {
@@ -30,12 +31,13 @@ export async function runExamScheduleFinalize(options: {
   const { cycleId, payload, setProgress, submittable } = options
   const sessionLabelId = payload.sessionLabelId
   const assignments = payload.assignments || {}
+  const location: ExamLocation = isExamLocation(payload.location) ? payload.location : 'king'
   if (!sessionLabelId) throw new Error('exam_schedule_finalize payload is missing sessionLabelId')
   if (!payload.templateId) throw new Error('exam_schedule_finalize payload is missing templateId')
 
   const context = await loadExamScheduleContext(cycleId)
   if (!context) throw new Error(`Cycle ${cycleId} not found`)
-  const readiness = await computeSessionAssignment(context, sessionLabelId, Object.keys(assignments))
+  const readiness = await computeSessionAssignment(context, sessionLabelId, Object.keys(assignments), location)
   if (readiness.unassignedIds.length) {
     throw new Error(`Required IEP/504 Completion review forms are missing for ${readiness.unassignedIds.length} submission(s); rerun the schedule preview`)
   }
@@ -45,7 +47,7 @@ export async function runExamScheduleFinalize(options: {
   const template = await MessageTemplateModel.findById(payload.templateId).lean()
   if (!template) throw new Error('Configured message template no longer exists')
 
-  const { labelIdsByGroup, missing } = resolveGroupLabelIds(context, Object.values(assignments))
+  const { labelIdsByGroup, missing } = resolveGroupLabelIds(context, Object.values(assignments), location)
   if (missing.length) throw new Error(`Missing Submittable labels: ${missing.join(', ')}`)
 
   // Phase 1: apply group labels in Submittable and mirror them locally.
@@ -108,7 +110,7 @@ export async function runExamScheduleFinalize(options: {
         routing: normalizeRoutingConfig(stage.routing)
       }))
       const routingContext = buildRoutingContext(submission, routingStages, reviewsBySubmission.get(submission.submissionId) || [])
-      routingContext.examSession = { ...examSessionTokens(assignments[submission.submissionId] || '', sessionName, config, undefined, context.seasonYear) }
+      routingContext.examSession = { ...examSessionTokens(assignments[submission.submissionId] || '', sessionName, config, undefined, context.seasonYear, location) }
       const subject = renderMergeFields(template.subject, routingContext, { optionLabels, libraries })
       const rendered = renderMergeFields(template.bodyHtml, routingContext, { mode: 'html', optionLabels, libraries })
       await sendSubmissionMessage({ submissionIds: [submission.submissionId], subject: subject.text, body: rendered.text }, submittable)
@@ -138,7 +140,8 @@ export async function runExamScheduleFinalize(options: {
     sessionName,
     generatedAt: new Date().toISOString(),
     jobId: job ? String(job._id) : undefined,
-    assignments
+    assignments,
+    location
   }
   await CycleModel.updateOne(
     { _id: cycleId },

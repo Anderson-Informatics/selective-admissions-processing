@@ -2,7 +2,7 @@ import { MessageTemplateModel } from '~~/server/models/MessageTemplate'
 import { ReviewModel } from '~~/server/models/Review'
 import { ReviewStageModel } from '~~/server/models/ReviewStage'
 import { SubmissionModel } from '~~/server/models/Submission'
-import { examSessionTokens, EXAM_GROUP_DEFS } from '~~/server/utils/examScheduling'
+import { EXAM_LOCATIONS, examSessionTokens, isExamLocation, type ExamLocation } from '~~/server/utils/examScheduling'
 import { loadExamScheduleContext } from '~~/server/utils/examSchedulingRun'
 import { renderMergeFields } from '~~/server/utils/routingActions'
 import { buildRoutingContext, loadListOptionLabels, loadResponseLibraries } from '~~/server/utils/routingRun'
@@ -13,17 +13,18 @@ import { recordDisclosure } from '~~/server/utils/disclosureAudit'
 export default defineEventHandler(async (event) => {
   const user = await requireAuth(event)
   await connectDb()
-  const body = await readBody<{ cycleId?: string, sessionLabelId?: string, groupKey?: string }>(event)
+  const body = await readBody<{ cycleId?: string, sessionLabelId?: string, groupKey?: string, location?: string }>(event)
   if (!body.cycleId || !body.sessionLabelId || !body.groupKey) {
     throw createError({ statusCode: 400, statusMessage: 'cycleId, sessionLabelId, and groupKey are required' })
   }
+  const location: ExamLocation = isExamLocation(body.location) ? body.location : 'king'
 
   const context = await loadExamScheduleContext(body.cycleId)
   if (!context) throw createError({ statusCode: 404, statusMessage: 'Cycle not found' })
   const { config } = context
   if (!config.messageTemplateId) throw createError({ statusCode: 400, statusMessage: 'No message template configured' })
 
-  const group = EXAM_GROUP_DEFS.find(def => def.key === body.groupKey)
+  const group = EXAM_LOCATIONS[location].groupDefs.find(def => def.key === body.groupKey)
   if (!group) throw createError({ statusCode: 400, statusMessage: `Unknown group key: ${body.groupKey}` })
   const session = context.labels.find(label => label.externalId === body.sessionLabelId)
   if (!session) throw createError({ statusCode: 404, statusMessage: 'Session label not found' })
@@ -49,7 +50,7 @@ export default defineEventHandler(async (event) => {
     routing: normalizeRoutingConfig(stage.routing)
   }))
   const routingContext = buildRoutingContext(submission, routingStages, reviews)
-  routingContext.examSession = { ...examSessionTokens(group.key, session.name, config, undefined, context.seasonYear) }
+  routingContext.examSession = { ...examSessionTokens(group.key, session.name, config, undefined, context.seasonYear, location) }
 
   const subject = renderMergeFields(template.subject, routingContext, { optionLabels, libraries })
   const rendered = renderMergeFields(template.bodyHtml, routingContext, { mode: 'html', optionLabels, libraries })

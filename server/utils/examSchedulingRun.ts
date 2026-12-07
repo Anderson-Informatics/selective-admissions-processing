@@ -5,13 +5,14 @@ import { ReviewStageModel } from '../models/ReviewStage'
 import { SubmissionModel } from '../models/Submission'
 import {
   assignGroups,
-  EXAM_GROUP_DEFS,
+  EXAM_LOCATIONS,
   groupLabelNames,
   HSPT_TAKEN_LABEL_NAME,
   labelIdByName,
   normalizeExamSchedulingConfig,
   RESCHEDULE_LABEL_NAME,
   type ExamAssignmentResult,
+  type ExamLocation,
   type ExamReviewInput,
   type ExamSchedulingConfig,
   type LabelInfo,
@@ -42,7 +43,8 @@ export async function loadExamScheduleContext(cycleId: string): Promise<ExamSche
 export async function computeSessionAssignment(
   context: ExamScheduleContext,
   sessionLabelId: string,
-  additionalMemberIds: string[] = []
+  additionalMemberIds: string[] = [],
+  location: ExamLocation = 'king'
 ): Promise<ExamAssignmentResult> {
   const included = new Set(additionalMemberIds)
   const submissions = context.submissions.map(submission => included.has(submission.submissionId)
@@ -70,7 +72,8 @@ export async function computeSessionAssignment(
     labels: context.labels,
     reviewsBySubmission,
     sessionLabelId,
-    config: context.config
+    config: context.config,
+    location
   })
 }
 
@@ -117,13 +120,14 @@ export function detectRescheduleCandidates(
 /** Resolves group label names → Submittable labelIds; returns per-group ids plus any missing names. Only used groups are required. */
 export function resolveGroupLabelIds(
   context: ExamScheduleContext,
-  usedGroupKeys?: Iterable<string>
+  usedGroupKeys?: Iterable<string>,
+  location: ExamLocation = 'king'
 ): { labelIdsByGroup: Record<string, string[]>, missing: string[] } {
   const required = usedGroupKeys ? new Set(usedGroupKeys) : undefined
   const idByName = new Map(context.labels.map(label => [label.name.trim().toLowerCase(), label.externalId]))
   const labelIdsByGroup: Record<string, string[]> = {}
   const missing: string[] = []
-  for (const def of EXAM_GROUP_DEFS) {
+  for (const def of EXAM_LOCATIONS[location].groupDefs) {
     if (required && !required.has(def.key)) continue
     const ids: string[] = []
     for (const name of groupLabelNames(def, context.config)) {

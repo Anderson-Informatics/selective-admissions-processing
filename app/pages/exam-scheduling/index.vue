@@ -11,10 +11,11 @@ interface ExamConfig {
   mllLabelId?: string
   messageTemplateId?: string
   testSubmissionId?: string
-  groups: Record<string, { min: number, max: number, note?: string }>
+  groups: Record<string, Record<string, { min: number, max: number, note?: string }>>
   testDurations: Record<'iep504' | 'mll' | 'general', string>
 }
-interface ExamScheduleData { cycleId: string, config: ExamConfig, sessions: Session[], groups: GroupDef[] }
+interface ExamLocationOption { key: string, name: string, groups: GroupDef[] }
+interface ExamScheduleData { cycleId: string, config: ExamConfig, sessions: Session[], locations: ExamLocationOption[] }
 interface PreviewRow {
   key: string
   name: string
@@ -74,7 +75,10 @@ const { data } = await useAsyncData<ExamScheduleData | null>(
 )
 
 const config = ref<ExamConfig | null>(null)
-const schedulableGroups = computed(() => (data.value?.groups || []).filter(group => group.schedulable))
+const locationItems = computed<SelectItem[]>(() => (data.value?.locations || []).map(location => ({ label: location.name, value: location.key })))
+const selectedLocation = ref('king')
+const locationGroups = computed(() => data.value?.locations.find(location => location.key === selectedLocation.value)?.groups || [])
+const schedulableGroups = computed(() => locationGroups.value.filter(group => group.schedulable))
 const sessionItems = computed<SelectItem[]>(() => (data.value?.sessions || []).map(session => ({ label: `${session.date} — ${session.name} (${session.count})`, value: session.labelId })))
 const selectedSessionId = ref<string | undefined>()
 
@@ -115,7 +119,7 @@ async function runPreview() {
   try {
     const result = await $fetch<PreviewResult>('/api/exam-schedule/preview', {
       method: 'POST',
-      body: { cycleId, sessionLabelId }
+      body: { cycleId, sessionLabelId, location: selectedLocation.value }
     })
     if (requestId === previewRequestId && selectedCycleId.value === cycleId && selectedSessionId.value === sessionLabelId) preview.value = result
   } catch (error: unknown) {
@@ -131,7 +135,7 @@ const selectedGroupKey = ref<string | null>(null)
 const selectedGroup = computed(() => preview.value?.rows.find(row => row.key === selectedGroupKey.value))
 const groupMembers = computed(() => (selectedGroup.value?.submissionIds || []).map(id => preview.value!.members[id]!).filter(Boolean))
 const canFinalize = computed(() => Boolean(preview.value && !previewing.value && !preview.value.blockers.length && !preview.value.missingLabels.length))
-watch([selectedCycleId, selectedSessionId], () => {
+watch([selectedCycleId, selectedSessionId, selectedLocation], () => {
   previewRequestId++
   previewing.value = false
   preview.value = null
@@ -146,7 +150,7 @@ async function testMessage(groupKey: string) {
   try {
     const result = await $fetch<{ unresolved: string[], unknownLibraries: string[] }>('/api/exam-schedule/test-message', {
       method: 'POST',
-      body: { cycleId: data.value.cycleId, sessionLabelId: selectedSessionId.value, groupKey }
+      body: { cycleId: data.value.cycleId, sessionLabelId: selectedSessionId.value, groupKey, location: selectedLocation.value }
     })
     const warnings = [...result.unresolved.map(token => `Unresolved: ${token}`), ...result.unknownLibraries.map(key => `Unknown library: ${key}`)]
     toast.add({
@@ -178,7 +182,7 @@ async function finalize() {
   try {
     const result = await $fetch<{ jobId: string, assigned: number }>('/api/exam-schedule/finalize', {
       method: 'POST',
-      body: { cycleId: data.value.cycleId, sessionLabelId: selectedSessionId.value }
+      body: { cycleId: data.value.cycleId, sessionLabelId: selectedSessionId.value, location: selectedLocation.value }
     })
     confirmFinalize.value = false
     toast.add({
@@ -349,6 +353,22 @@ const previewColumns = computed<TableColumn<PreviewRow>[]>(() => ([
           </UFormField>
         </div>
 
+        <div class="mt-4 flex items-center gap-3">
+          <UFormField
+            label="Location"
+            class="w-48"
+          >
+            <USelect
+              v-model="selectedLocation"
+              :items="locationItems"
+              class="w-full"
+            />
+          </UFormField>
+          <p class="text-sm text-muted">
+            Group minimums/maximums below apply to {{ data?.locations.find(l => l.key === selectedLocation)?.name }}.
+          </p>
+        </div>
+
         <table class="mt-6 w-full text-sm">
           <thead>
             <tr class="text-left text-muted">
@@ -386,7 +406,7 @@ const previewColumns = computed<TableColumn<PreviewRow>[]>(() => ([
               </td>
               <td class="py-2 pr-4">
                 <UInput
-                  v-model.number="config.groups[group.key]!.min"
+                  v-model.number="config.groups[selectedLocation]![group.key]!.min"
                   type="number"
                   :min="0"
                   class="w-24"
@@ -394,7 +414,7 @@ const previewColumns = computed<TableColumn<PreviewRow>[]>(() => ([
               </td>
               <td class="py-2">
                 <UInput
-                  v-model.number="config.groups[group.key]!.max"
+                  v-model.number="config.groups[selectedLocation]![group.key]!.max"
                   type="number"
                   :min="0"
                   class="w-24"
@@ -409,7 +429,7 @@ const previewColumns = computed<TableColumn<PreviewRow>[]>(() => ([
           class="mt-4"
         >
           <UTextarea
-            v-model="config.groups.RED!.note"
+            v-model="config.groups[selectedLocation]!.RED!.note"
             class="w-full"
             :rows="2"
             placeholder="e.g. Please bring a copy of your child's IEP or 504 plan if you would like them to receive testing accommodations."
@@ -454,6 +474,12 @@ const previewColumns = computed<TableColumn<PreviewRow>[]>(() => ([
           <h2 class="font-semibold">
             Schedule preview
           </h2>
+          <USelect
+            v-model="selectedLocation"
+            :items="locationItems"
+            class="w-40"
+            placeholder="Location"
+          />
           <USelect
             v-model="selectedSessionId"
             :items="sessionItems"
