@@ -564,6 +564,7 @@ const jobHandlers: Record<JobType, (job: HydratedDocument<Job>, context: JobCont
   bulk_label_apply: async (job, { setProgress, submittable }) => {
     const { runBulkLabelApply } = await import('./bulkLabelApply')
     const result = await runBulkLabelApply({
+      action: job.payload.action === 'remove' ? 'remove' : 'add',
       submissionIds: job.payload.submissionIds || [],
       labelIds: job.payload.labelIds || [],
       setProgress,

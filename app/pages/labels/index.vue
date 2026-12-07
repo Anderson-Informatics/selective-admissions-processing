@@ -6,6 +6,7 @@ const { data: labelOptions } = await useFetch<SelectItem[]>('/api/routing/labels
 
 const rawIds = ref('')
 const selectedLabelIds = ref<string[]>([])
+const action = ref<'add' | 'remove'>('add')
 const unknownTokens = ref<string[]>([])
 const applying = ref(false)
 
@@ -27,11 +28,11 @@ async function apply() {
   try {
     const result = await $fetch<{ jobId: string, resolved: number, unknown: string[] }>('/api/labels/apply', {
       method: 'POST',
-      body: { ids: parsedIds.value, labelIds: selectedLabelIds.value }
+      body: { ids: parsedIds.value, labelIds: selectedLabelIds.value, action: action.value }
     })
     unknownTokens.value = result.unknown
     toast.add({
-      title: `Bulk label job queued for ${result.resolved} submissions`,
+      title: `Bulk label ${action.value === 'add' ? 'apply' : 'remove'} job queued for ${result.resolved} submissions`,
       description: 'Follow progress on the Jobs page.',
       color: 'success'
     })
@@ -65,7 +66,14 @@ async function apply() {
           />
         </UFormField>
         <div class="space-y-4">
-          <UFormField label="Labels to apply">
+          <UFormField label="Action">
+            <URadioGroup
+              v-model="action"
+              :items="[{ label: 'Add labels', value: 'add' }, { label: 'Remove labels', value: 'remove' }]"
+              orientation="horizontal"
+            />
+          </UFormField>
+          <UFormField :label="action === 'add' ? 'Labels to apply' : 'Labels to remove'">
             <USelectMenu
               v-model="selectedLabelIds"
               :items="labelOptions || []"
@@ -76,7 +84,7 @@ async function apply() {
             />
           </UFormField>
           <UButton
-            label="Apply labels"
+            :label="action === 'add' ? 'Apply labels' : 'Remove labels'"
             icon="i-lucide-tags"
             color="primary"
             :loading="applying"

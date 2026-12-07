@@ -7,12 +7,14 @@ import { convertSubmissionIdsToInts } from '../../utils/submittable'
 export default defineEventHandler(async (event) => {
   const user = await requireAuth(event)
   await connectDb()
-  const body = await readBody<{ ids?: unknown, labelIds?: unknown }>(event)
+  const body = await readBody<{ ids?: unknown, labelIds?: unknown, action?: unknown }>(event)
   const ids = Array.isArray(body.ids) ? body.ids : []
   const labelIds = Array.isArray(body.labelIds) ? body.labelIds : []
+  const action = body.action === 'remove' ? 'remove' : 'add'
   if (!ids.length || !ids.every(id => typeof id === 'string' && id.trim())
-    || !labelIds.length || !labelIds.every(id => typeof id === 'string' && id.trim())) {
-    throw createError({ statusCode: 400, statusMessage: 'A non-empty list of submission IDs and at least one label are required' })
+    || !labelIds.length || !labelIds.every(id => typeof id === 'string' && id.trim())
+    || (body.action != null && body.action !== 'add' && body.action !== 'remove')) {
+    throw createError({ statusCode: 400, statusMessage: 'A non-empty list of submission IDs, at least one label, and a valid action are required' })
   }
 
   const knownLabels = new Set(
@@ -54,6 +56,7 @@ export default defineEventHandler(async (event) => {
   if (!cycle) throw createError({ statusCode: 500, statusMessage: 'No admission cycle exists to record the job against' })
 
   const job = await createJob('bulk_label_apply', String(cycle._id), user.email, {
+    action,
     submissionIds: [...resolved],
     labelIds
   })

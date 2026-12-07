@@ -42,7 +42,7 @@ const MUMFORD_GROUP_DEFS: ExamGroupDef[] = [
   { key: 'C', name: 'Exam C', examLetter: 'C', entrance: 'Main Entrance', arrivalTime: '5:10 p.m.', schedulable: true },
   { key: 'D', name: 'Exam D', examLetter: 'D', entrance: 'Main Entrance', arrivalTime: '5:30 p.m.', schedulable: true },
   { key: 'E', name: 'Exam E', examLetter: 'E', entrance: 'Main Entrance', arrivalTime: '5:45 p.m.', schedulable: true },
-  { key: 'F', name: 'Exam F — Overflow', examLetter: 'F', entrance: 'Main Entrance', arrivalTime: '5:45 p.m.', overflow: true }
+  { key: 'F', name: 'Exam F — Overflow', examLetter: 'F', entrance: 'Main Entrance', arrivalTime: '6:00 p.m.', overflow: true }
 ]
 
 const POLICY_LINE = 'Please review the following policies prior to arrival.'

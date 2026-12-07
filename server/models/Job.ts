@@ -61,6 +61,7 @@ export interface Job {
     diagnostics?: string[]
     submissionIds?: string[]
     labelIds?: string[]
+    action?: 'add' | 'remove'
   }
   result?: { entries?: number, forms?: JobFormResult[] } & Record<string, unknown>
   error?: string

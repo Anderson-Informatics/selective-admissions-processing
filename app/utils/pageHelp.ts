@@ -198,10 +198,10 @@ export const pageHelp = {
   },
   bulkLabels: {
     title: 'Bulk Labels',
-    purpose: 'Apply one or more Submittable labels to a list of submissions at once, without routing or opening each record.',
-    tasks: ['Paste submission IDs — numeric submission numbers or Submittable submission UUIDs, separated by lines, commas, or spaces.', 'Select one or more labels to apply, then queue a background job that adds them in Submittable.', 'Review the job result on the Jobs page and any IDs reported as unresolvable.'],
-    gettingStarted: 'Paste the list of submission IDs, pick the labels, and choose Apply labels. The page reports how many IDs were resolved and lists any that could not be matched.',
-    important: ['Applying labels writes to Submittable immediately when the queued job runs; there is no undo.', 'IDs that cannot be resolved are skipped, and labels Submittable does not confirm are reported per label in the job result.', 'Labels are added only — this page cannot remove labels from submissions.']
+    purpose: 'Apply or remove one or more Submittable labels on a list of submissions at once, without routing or opening each record.',
+    tasks: ['Paste submission IDs — numeric submission numbers or Submittable submission UUIDs, separated by lines, commas, or spaces.', 'Choose Add labels or Remove labels, select one or more labels, then queue a background job that updates them in Submittable.', 'Review the job result on the Jobs page and any IDs reported as unresolvable or failed.'],
+    gettingStarted: 'Paste the list of submission IDs, pick the action and labels, and confirm. The page reports how many IDs were resolved and lists any that could not be matched.',
+    important: ['Adding or removing labels writes to Submittable when the queued job runs; there is no undo.', 'IDs that cannot be resolved are skipped, and labels Submittable does not confirm are reported per label in the job result.', 'Removals run one request per submission per label, so large lists take longer than additions.']
   }
 } satisfies Record<string, PageHelpContent>
 
