@@ -32,6 +32,7 @@ interface SubmissionRow {
   dpscd: boolean
   hsptResultId?: string
   hsptMatchType?: string
+  hasSuggestedMatch: boolean
   hspt?: HsptSummary
 }
 
@@ -378,15 +379,25 @@ onBeforeUnmount(() => {
             :loading="actionLoading.has(row.original.hsptResultId)"
             @click="openUnlinkModal(row.original)"
           />
-          <UButton
+          <div
             v-else
-            size="xs"
-            color="primary"
-            variant="outline"
-            label="Find result"
-            icon="i-lucide-search"
-            @click="openLinkSlideover(row.original)"
-          />
+            class="flex items-center gap-2"
+          >
+            <UButton
+              size="xs"
+              color="primary"
+              variant="outline"
+              label="Find result"
+              icon="i-lucide-search"
+              @click="openLinkSlideover(row.original)"
+            />
+            <UBadge
+              v-if="row.original.hasSuggestedMatch"
+              label="Suggested match"
+              color="info"
+              variant="subtle"
+            />
+          </div>
         </template>
       </UTable>
     </HorizontalScroll>
@@ -456,6 +467,7 @@ onBeforeUnmount(() => {
               </p>
               <p class="text-xs text-muted">
                 {{ candidate.birth || 'No DOB' }}
+                · OptCd: {{ candidate.optCd || '—' }}
                 <template v-if="candidate.resultId">
                   · Result {{ candidate.resultId }}
                 </template>

@@ -64,7 +64,7 @@ function sessionNameFor(submission: ReportSubmission, labelNames: Map<string, st
   return undefined
 }
 
-function currentSchool(mapped: Record<string, unknown>): string {
+export function currentSchool(mapped: Record<string, unknown>): string {
   const dpscd = /^(yes|true|y)\b/i.test(text(mapped.DPSCD))
   const candidates = dpscd
     ? ['DPSCDSchool', 'CurrentSchool', 'CurrentRecentSchool', 'OODSchool', 'OtherSchool']
@@ -107,6 +107,7 @@ export function buildEhsCurrentHsAdmissionsRows(ctx: ReportContext, config: EhsC
         || Boolean(takenLabelId && submission.labelIds?.includes(takenLabelId))
         || Boolean(submission.hsptResultId)
       return {
+        submissionId: submission.submissionId,
         submittableId: submission.submissionIdInt ?? '',
         name: text(mapped.FullName) || `${text(mapped.FirstName)} ${text(mapped.LastName)}`.trim(),
         dob: text(mapped.DOB),

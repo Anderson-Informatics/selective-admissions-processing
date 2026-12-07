@@ -5,9 +5,10 @@ import { MetadataModel } from '../../models/Metadata'
 import { ReviewModel } from '../../models/Review'
 import { SubmissionModel } from '../../models/Submission'
 import { ehsCurrentHsAdmissionsRoster } from './ehsCurrentHsAdmissions'
+import { unlinkedHsptReport } from './unlinkedHspt'
 import type { ReportContext, ReportDefinition, ReportGpaRecord, ReportReview } from './types'
 
-export const REPORTS: ReportDefinition[] = [ehsCurrentHsAdmissionsRoster]
+export const REPORTS: ReportDefinition[] = [ehsCurrentHsAdmissionsRoster, unlinkedHsptReport]
 
 export function getReport(key: string): ReportDefinition | undefined {
   return REPORTS.find(report => report.key === key)

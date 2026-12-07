@@ -2,6 +2,7 @@ import { ApplicationModel } from '~~/server/models/Application'
 import { HSPTResultModel } from '~~/server/models/HSPTResult'
 import { SubmissionModel } from '~~/server/models/Submission'
 import { isExamHsApplicationName } from '~~/server/utils/examApplications'
+import { parseDate, scoreResultAgainstCandidate } from '~~/server/utils/hspt'
 import { activeSubmissionFilter } from '~~/server/utils/submissionStatus'
 
 const DPSCD_YES = { 'mappedFields.DPSCD': /^yes$/i }
@@ -92,6 +93,13 @@ export default defineEventHandler(async (event) => {
     ? await HSPTResultModel.find({ _id: { $in: hsptIds } })
         .select('firstName lastName birth overall resultId status matchType').lean()
     : []
+  const unlinkedResults = submissions.some(submission => !submission.hsptResultId)
+    ? await HSPTResultModel.find({
+        cycleId,
+        status: 'unlinked',
+        $or: [{ linkedSubmissionId: { $exists: false } }, { linkedSubmissionId: null }]
+      }).select('firstName lastName birth').limit(1000).lean()
+    : []
   const hsptById = new Map(hsptResults.map(result => [String(result._id), result]))
   const applicationNameById = new Map(applications.map(application => [String(application._id), application.name]))
 
@@ -99,6 +107,13 @@ export default defineEventHandler(async (event) => {
     submissions: submissions.map((submission) => {
       const mapped = submission.mappedFields || {}
       const studentNumber = String(mapped.StudentNumber || '').trim()
+      const candidate = {
+        firstName: String(mapped.FirstName || ''),
+        lastName: String(mapped.LastName || ''),
+        birthKey: parseDate(String(mapped.DOB || '')).key
+      }
+      const hasSuggestedMatch = !submission.hsptResultId
+        && unlinkedResults.some(result => scoreResultAgainstCandidate(result, candidate) !== null)
       return {
         submissionId: submission.submissionId,
         submissionIdInt: submission.submissionIdInt,
@@ -114,6 +129,7 @@ export default defineEventHandler(async (event) => {
         dpscd: /^yes$/i.test(String(mapped.DPSCD || '').trim()) && !!studentNumber,
         hsptResultId: submission.hsptResultId,
         hsptMatchType: submission.hsptMatchType,
+        hasSuggestedMatch,
         hspt: submission.hsptResultId ? hsptById.get(submission.hsptResultId) : undefined
       }
     }),

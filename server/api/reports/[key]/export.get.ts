@@ -2,6 +2,7 @@ import * as XLSX from 'xlsx'
 import { z } from 'zod'
 import { recordDisclosure } from '../../../utils/disclosureAudit'
 import { loadReportRows } from '../../../utils/reports'
+import { reportWorksheet } from '../../../utils/reports/excel'
 
 export default defineEventHandler(async (event) => {
   const user = await requireAuth(event)
@@ -15,9 +16,7 @@ export default defineEventHandler(async (event) => {
   await connectDb()
   const { report, application, rows } = await loadReportRows(key, parsed.data.cycleId, parsed.data.applicationId)
 
-  const headers = report.columns.map(column => column.header)
-  const data = rows.map(row => Object.fromEntries(report.columns.map(column => [column.header, row[column.key]])))
-  const worksheet = XLSX.utils.json_to_sheet(data, { header: headers })
+  const worksheet = reportWorksheet(report.columns, rows)
   const workbook = XLSX.utils.book_new()
   XLSX.utils.book_append_sheet(workbook, worksheet, report.name.slice(0, 31) || 'Report')
   const content = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }) as Buffer
