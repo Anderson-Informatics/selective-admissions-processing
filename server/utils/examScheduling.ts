@@ -99,7 +99,8 @@ export const EXAM_LOCATIONS: Record<ExamLocation, ExamLocationDef> = {
     key: 'mumford',
     name: 'Mumford',
     groupDefs: MUMFORD_GROUP_DEFS,
-    rescheduleGroupKey: 'E',
+    // Reschedules always take the last session of the day — the overflow group itself.
+    rescheduleGroupKey: 'F',
     entranceDetails: MUMFORD_ENTRANCE_DETAILS
   }
 }

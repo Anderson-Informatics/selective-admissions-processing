@@ -455,11 +455,21 @@ describe('Mumford location', () => {
     expect(tokens.location).toContain('Mumford High School')
   })
 
-  it('sends rescheduled submissions to Exam E up to its max, then Exam F', () => {
+  it('sends all rescheduled submissions to Exam F, the last session of the day', () => {
     const submissions = [1, 2, 3].map(i => sub(`r${i}`, { labelIds: ['hspt-jan', 'resched'] }))
     const result = runMumford(submissions)
-    expect(result.groups.E).toEqual(['r1', 'r2'])
-    expect(result.groups.F).toEqual(['r3'])
+    expect(result.groups.F).toEqual(['r1', 'r2', 'r3'])
+    expect(result.groups.E).toEqual([])
+  })
+
+  it('never schedules reschedules earlier than the general pool', () => {
+    const submissions = [
+      ...Array.from({ length: 20 }, (_, i) => sub(`s${i}`)),
+      sub('resched', { labelIds: ['hspt-jan', 'resched'] })
+    ]
+    const result = runMumford(submissions)
+    expect(result.groups.F).toContain('resched')
+    expect(result.groups.E).not.toContain('resched')
   })
 
   it('overflows the general pool to Exam F', () => {
