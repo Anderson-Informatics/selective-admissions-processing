@@ -1,10 +1,9 @@
 import { MetadataModel } from '../models/Metadata'
 import { ApplicationModel } from '../models/Application'
 import { SubmissionModel } from '../models/Submission'
-import { GpaRecordModel } from '../models/GpaRecord'
 import { GpaDocumentRunModel, type GpaDocumentRun, type GpaDocumentIssue } from '../models/GpaDocumentRun'
 import { loadGpaFileRefs, stageFile } from './gpaDocumentFiles'
-import { calculateGpaDocument, canAutoAccept, type ApplicantIdentity } from './gpaDocumentCalculation'
+import { calculateGpaDocument, assessGpaDocuments, type ApplicantIdentity } from './gpaDocumentCalculation'
 import { getGpaDocumentsPolicy, POLICY_VERSION, type GpaDocumentsPolicy } from './gpaDocumentPolicy'
 import { providerFromRuntimeConfig, type GpaExtractionProvider } from './gpaDocumentExtraction'
 import { recordDisclosure } from './disclosureAudit'
@@ -15,8 +14,8 @@ import type { SubmittableClientConfig } from './submittable'
 // ---------------------------------------------------------------------------
 // Per-submission GPA document processing orchestration.
 // discover → download (bounded) → audit → extract → calculate → persist.
-// Writes a GpaDocumentRun; on acceptance writes GpaRecord.files so the
-// existing resolveGpa/refresh machinery picks the source up. Never performs
+// Writes advisory evidence and calculations to GpaDocumentRun only.
+// Never changes official GPA records, completion, or scores. Never performs
 // routing moves, messages, or Submittable write-back.
 // ---------------------------------------------------------------------------
 
@@ -48,6 +47,7 @@ export interface ProcessGpaDocumentsOptions {
 export interface ProcessGpaDocumentsResult {
   submissionId: string
   state: GpaDocumentRun['state'] | 'skipped' | 'dry_run'
+  assessment?: import('../models/GpaDocumentRun').GpaDocumentAssessment
   runId?: string
   issues: number
   coreGpa?: number | null
@@ -63,10 +63,12 @@ export async function processGpaDocumentsForSubmission(options: ProcessGpaDocume
   const application = await ApplicationModel.findById(submission.applicationId).select('rounds scoring').lean()
   const policy = getGpaDocumentsPolicy(application?.scoring)
   if (!policy.enabled) return { submissionId: options.submissionId, state: 'skipped', issues: 0, skippedReason: 'gpaDocuments disabled for application' }
+  if (!policy.uploadFieldIds.length) return { submissionId: options.submissionId, state: 'skipped', issues: 0, skippedReason: 'no upload fields configured' }
 
   const labels = await resolveGpaDocumentLabelIds(policy)
   const labelIds = (submission.labelIds || []) as string[]
-  if (labels.includeLabelId && !labelIds.includes(labels.includeLabelId)) {
+  if (!labels.includeLabelId) return { submissionId: options.submissionId, state: 'skipped', issues: 0, skippedReason: 'required include label could not be resolved' }
+  if (!labelIds.includes(labels.includeLabelId)) {
     return { submissionId: options.submissionId, state: 'skipped', issues: 0, skippedReason: `missing required label (${labels.includeLabelName || policy.includeLabelPattern})` }
   }
   if (labels.excludeLabelId && labelIds.includes(labels.excludeLabelId)) {
@@ -125,11 +127,8 @@ export async function processGpaDocumentsForSubmission(options: ProcessGpaDocume
   issues.push(...output.issues)
 
   const core = output.results.find(r => r.scope === 'core')
-  const blocking = issues.some(i => i.severity === 'blocking')
-  const autoAccepted = canAutoAccept(output, policy)
-  let state: GpaDocumentRun['state'] = 'proposed'
-  if (autoAccepted) state = 'accepted'
-  else if (blocking || !extractions.length) state = 'needs_review'
+  const assessment = assessGpaDocuments(output, policy, issues)
+  const state: GpaDocumentRun['state'] = 'analyzed'
 
   if (options.dryRun) {
     return { submissionId: options.submissionId, state: 'dry_run', issues: issues.length, coreGpa: core?.value, coverageYears: core?.coverageYears }
@@ -137,7 +136,6 @@ export async function processGpaDocumentsForSubmission(options: ProcessGpaDocume
 
   const prior = await GpaDocumentRunModel.findOne({ cycleId: options.cycleId, submissionId: options.submissionId }).sort({ revision: -1 }).lean()
   const revision = (prior?.revision || 0) + 1
-  if (prior) await GpaDocumentRunModel.updateMany({ cycleId: options.cycleId, submissionId: options.submissionId, state: { $in: ['proposed', 'accepted', 'needs_review'] } }, { $set: { state: 'stale' } })
 
   const run = await GpaDocumentRunModel.create({
     cycleId: options.cycleId,
@@ -145,8 +143,9 @@ export async function processGpaDocumentsForSubmission(options: ProcessGpaDocume
     submissionIdInt: submission.submissionIdInt,
     applicationId: String(submission.applicationId || ''),
     state,
+    assessment,
     revision,
-    files: stagedRefs,
+    files: refs.map(ref => stagedRefs.find(staged => staged.fileId === ref.fileId && staged.entryId === ref.entryId) || ref),
     issues,
     extraction: {
       provider: provider.name,
@@ -166,28 +165,7 @@ export async function processGpaDocumentsForSubmission(options: ProcessGpaDocume
     attempts: (prior?.attempts || 0) + 1
   })
 
-  if (state === 'accepted' && core?.value != null) {
-    await GpaRecordModel.updateOne(
-      { cycleId: options.cycleId, submissionId: options.submissionId },
-      {
-        $setOnInsert: { cycleId: options.cycleId, submissionId: options.submissionId },
-        $set: {
-          files: {
-            runId: String(run._id),
-            revision,
-            cumulativeGpa: core.value,
-            method: core.method,
-            scope: 'core',
-            complete: true,
-            multiplier: 1,
-            acceptedAt: new Date(),
-            acceptedBy: 'auto-accept'
-          }
-        }
-      },
-      { upsert: true }
-    )
-  }
+  await GpaDocumentRunModel.updateMany({ cycleId: options.cycleId, submissionId: options.submissionId, revision: { $lt: revision }, state: { $nin: ['stale', 'processing', 'error'] } }, { $set: { state: 'stale' } })
 
-  return { submissionId: options.submissionId, state, runId: String(run._id), issues: issues.length, coreGpa: core?.value, coverageYears: core?.coverageYears }
+  return { submissionId: options.submissionId, state, assessment: assessment.outcome, runId: String(run._id), issues: issues.length, coreGpa: core?.value, coverageYears: output.coverageYears }
 }

@@ -25,6 +25,7 @@ export interface RoutingReview {
 export interface RoutingGpaRecord {
   dpscd?: {
     selectionIssue?: string
+    importSource?: string
     quartersAvailable?: number
     cumulativeGpa?: number
   }
@@ -33,12 +34,7 @@ export interface RoutingGpaRecord {
     enrolledMinTerms?: string
     enrolledMinTermsFlag?: boolean
     cumulativeGpa?: number
-  }
-  files?: {
-    runId?: string
-    cumulativeGpa?: number
-    multiplier?: number
-    complete?: boolean
+    multipleSchools?: boolean
   }
 }
 
@@ -159,6 +155,10 @@ function isCompletedReview(review: RoutingReview): boolean {
   return Boolean(review.completedAt) || status === 'complete' || status === 'completed'
 }
 
+export function isConflictOfInterestReview(review: { mappedData?: Record<string, unknown> }): boolean {
+  return /^yes$/i.test(String(review.mappedData?.ConflictOfInterest ?? '').trim())
+}
+
 export function resolveReviews(reviews: RoutingReview[], stageId: string, scope = 'latestCompleted'): RoutingReview[] {
   const matching = reviews.filter(review => review.stageId === stageId)
   if (scope === 'any' || scope === 'all') return matching
@@ -179,7 +179,7 @@ function getStageReviews(context: RoutingContext, condition: ConditionValue): Ro
 export interface ResolvedGpa {
   status: string
   cumulativeGpa: number | null
-  source: 'recording' | 'dpscd' | 'optIn' | 'files' | 'partial' | null
+  source: 'recording' | 'dpscd' | 'optIn' | 'partial' | null
 }
 
 export const LEGACY_OPT_IN_PARTIAL_STATUS = 'OOD Partial'
@@ -214,9 +214,11 @@ export function resolveGpa(context: RoutingContext): ResolvedGpa {
     return { status: 'Complete', cumulativeGpa: recordedGpa, source: 'recording' }
   }
 
-  const dpscdGpa = validGpa(context.gpa?.dpscd?.cumulativeGpa)
-  const quarters = context.gpa?.dpscd?.quartersAvailable
-  if (dpscdGpa != null && typeof quarters === 'number' && quarters >= 6) {
+  const dpscd = context.gpa?.dpscd
+  const dpscdGpa = validGpa(dpscd?.cumulativeGpa)
+  const quarters = dpscd?.quartersAvailable
+  const hsUploadComplete = dpscd?.importSource === 'hs_upload'
+  if (dpscdGpa != null && (hsUploadComplete || (typeof quarters === 'number' && quarters >= 6))) {
     return { status: 'Complete', cumulativeGpa: dpscdGpa, source: 'dpscd' }
   }
 
@@ -227,14 +229,7 @@ export function resolveGpa(context: RoutingContext): ResolvedGpa {
     return { status: 'Complete', cumulativeGpa: optInGpa, source: 'optIn' }
   }
 
-  // Accepted document-derived GPA: presence of files.runId means the result
-  // passed staff acceptance (or policy auto-acceptance). Partial-coverage
-  // acceptances resolve as Partial like a partial review GPA.
-  const filesGpa = validGpa(context.gpa?.files?.cumulativeGpa)
-  if (filesGpa != null && context.gpa?.files?.runId) {
-    return { status: context.gpa.files.complete === false ? 'Partial' : 'Complete', cumulativeGpa: filesGpa, source: 'files' }
-  }
-
+  // Document-derived GPA is advisory only and never participates in resolution.
   const partial = latestCompleted(context.reviews.filter(review =>
     /partial\s*gpa|gpa\s*partial/i.test(review.stageName || '') || Object.hasOwn(review.mappedData || {}, 'PartialGPA')
   ))

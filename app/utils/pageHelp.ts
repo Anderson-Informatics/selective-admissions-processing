@@ -56,6 +56,13 @@ export const pageHelp = {
     gettingStarted: 'Select the admission cycle, upload the CSV files, and review the preview before confirming. Then work through Needs Review and Unlinked results.',
     important: ['A suggested match is not proof that the test belongs to that applicant. Compare identifying details before accepting it.', 'Rejecting a match is about the test-to-applicant connection, not an admissions rejection. Confirming an import saves results; accepting or removing links changes which applicant those results belong to.']
   },
+  hsptSubmissions: {
+    title: 'HSPT Submission Linking',
+    purpose: 'Check which applicants in the 9th Grade and Current High School applications have a linked HSPT result, and link results from the submission side.',
+    tasks: ['Filter submissions by linked status, application, or DPSCD students.', 'Search by applicant name, date of birth, student number, or submission ID.', 'Select Find result on an unlinked submission to see unlinked test results ranked by name and date-of-birth similarity, then link one.', 'Unlink an incorrect result from a linked submission.'],
+    gettingStarted: 'Select the admission cycle, then filter to Unlinked to work through submissions missing a test result. Open Find result and compare the ranked candidates before linking.',
+    important: ['The DPSCD column requires the application DPSCD answer to be Yes and a student number to be present.', 'Results already suggested as fuzzy matches are managed on the Test Results view under Needs Review and do not appear as link candidates here.', 'Linking or unlinking changes which applicant a result belongs to; it does not move the submission between stages.']
+  },
   gpa: {
     title: 'GPA Records',
     purpose: 'Review every submission’s final GPA, source, enrollment evidence, current stage, and missing GPA information.',
@@ -65,10 +72,10 @@ export const pageHelp = {
   },
   gpaDocuments: {
     title: 'GPA Documents',
-    purpose: 'Review GPAs extracted by AI from applicants’ uploaded academic documents before they are used in processing.',
-    tasks: ['Filter document runs by state and search by student name or Submission ID.', 'Open a run to compare the extracted student name, school, and grade level against the applicant.', 'Check the coverage matrix, every extracted course row and its classification, printed GPA candidates, and the computed core/total GPA.', 'View the original uploaded file when checking an extracted value.', 'Accept a proposed GPA, optionally with a corrected value, or reject or retry the extraction.'],
-    gettingStarted: 'Select a cycle, start with Needs review, and open a run. Confirm the document belongs to the applicant, the required core coverage is present, and the extracted grades look right before accepting.',
-    important: ['Extracted values are proposals: a staff member must accept them before they become a GPA source, unless auto-accept is explicitly enabled in the application scoring configuration.', 'Accepting an incomplete-coverage result applies a reduced multiplier; rejecting a run removes any previously accepted files GPA for that submission.', 'A complete accepted files GPA is used after GPA Recording, qualifying DPSCD, and Opt-In sources, and before a Partial GPA review. A completed human GPA Recording review still takes precedence.', 'Processing runs as a background job and can be scoped to selected submissions or the whole cycle; it is limited to submissions carrying the OOD label without the Opt-In label.']
+    purpose: 'Assess uploaded academic documents and compare machine core GPA with human GPA Recording, without changing official GPA processing.',
+    tasks: ['Filter by Likely incomplete, Appears complete, or Needs review.', 'Check identity, legibility, coverage, course evidence, and calculation caveats.', 'Compare machine core GPA with the latest completed GPA Recording review and inspect the numerical difference.', 'View original files, save advisory notes, or retry extraction.'],
+    gettingStarted: 'Select a cycle, process eligible candidates, and review the advisory findings. Notes and retry never change the official GPA.',
+    important: ['All findings and calculated GPAs are advisory: they never write GPA records, status, scores, bonuses, labels, routing, or internal forms.', 'Appears complete is not proof of document validity. Extraction errors and uncertain evidence require human review.', 'Coverage defaults to 1.5 years with application-specific year and round rules. Unknown grade scales can prevent calculation without making documents incomplete.', 'Comparison uses the latest completed human GPA Recording review only, never external-source GPAs. No discrepancy threshold is applied.', 'Processing is limited to the configured application upload fields and label scope.']
   },
   cycles: {
     title: 'Cycles',
@@ -171,9 +178,9 @@ export const pageHelp = {
   examScheduling: {
     title: 'Exam Scheduling',
     purpose: 'Group applicants by their HSPT test-date label, assign arrival-time and entrance groups, label them in Submittable, and send a scheduling message.',
-    tasks: ['Review how many applicants carry each HSPT test-date label.', 'Set minimum and maximum group sizes and choose the message template and special-case labels.', 'Pick a test date and preview the schedule to see each group’s assigned count.', 'Send a test message for any group to the configured test submission to check merge fields.', 'Finalize the schedule to apply labels and send messages as a background job.'],
+    tasks: ['Review how many applicants carry each HSPT test-date label.', 'Set minimum and maximum group sizes and choose the message template and special-case labels.', 'Pick a test date and preview the schedule to see each group’s assigned count.', 'Send a test message for any group to the configured test submission to check merge fields.', 'Finalize the schedule to apply labels and send messages as a background job.', 'Use Reschedule no-shows on a past test date to move everyone missing the “HSPT Taken” label to the next test date.'],
     gettingStarted: 'Select the cycle, confirm the group settings, then choose a test date and run Preview schedule. Send test messages before finalizing.',
-    important: ['Applicants with an IEP or 504 label go to the Performing Arts 8:30 a.m. group unless their review says no accommodations are required; an incomplete IEP/504 review sends them to the 00-Red group instead.', 'MLL-labeled applicants go to the Main Entrance 8:30 a.m. group.', 'Submissions already carrying an Exam letter and color label keep their existing group. Overflow beyond all maximums goes to Exam H at 11:20 a.m.', 'Finalizing writes labels in Submittable and sends real messages to applicants. Follow the job on the Jobs page.']
+    important: ['Applicants with an IEP or 504 label go to the Performing Arts 8:30 a.m. group unless their review says no accommodations are required; an incomplete IEP/504 review sends them to the 00-Red group instead.', 'MLL-labeled applicants go to the Performing Arts 8:30 a.m. group.', 'Submissions already carrying an Exam letter and color label keep their existing group. Overflow beyond all maximums goes to Exam H at 11:20 a.m.', 'Reschedule no-shows removes the old date label and applies the next date label plus “00-Reschedule Exam”. Rescheduled students are placed in Exam G (the last slot), spilling into Exam H when G is full; IEP/504 and MLL placement still takes precedence.', 'Finalizing writes labels in Submittable and sends real messages to applicants. Follow the job on the Jobs page.']
   },
   iepRostering: {
     title: 'IEP / 504 / MLL Rostering',
@@ -182,12 +189,26 @@ export const pageHelp = {
     gettingStarted: 'Confirm IEP/504 and MLL labels in Exam Scheduling, refresh synced reviews and mappings, then select a test day here.',
     important: ['Suggested accommodation subgroups are separate from scheduling arrival groups; generation does not change labels, save room assignments, or send messages.', 'Legacy total subgroup limits are 7 for small-group-less-than-5 and 12 for small-group-less-than-10; staff must review suitability, especially overlapping IEP and language needs.', 'Incomplete reviews and no-accommodations students remain included. Unknown data is not treated as No; reviewed MLL language is used without silently substituting initial-form language.', 'Downloads regenerate from current synced data and are disclosure-audited. Keep these education records secure.']
   },
+  reports: {
+    title: 'Reports & Exports',
+    purpose: 'View preconfigured reports for each application and download them as Excel files.',
+    tasks: ['Select an admission cycle, then choose a report from the list of available application reports.', 'Search within the report table or download it as an Excel workbook.', 'Use the Application column link to open the original submission in Submittable.'],
+    gettingStarted: 'Select a cycle; reports are offered automatically for each application that matches a configured report.',
+    important: ['Reports are generated from synced data — refresh submissions, reviews, or GPA data first if results look stale.', 'The Current HS roster shows the requested admission period plus an adjusted value: applicants whose HSPT date falls after the mid-year cutoff are moved to Fall unless they are HSPT exempt.', 'Downloads are disclosure-audited; keep exported education records secure.']
+  },
   users: {
     title: 'User Management',
     purpose: 'Manage staff access, shared schools, and Submittable school-representative associations.',
     tasks: ['Invite a new staff member by generating an invitation link and sending it to them manually.', 'Review pending invitations and revoke any that should no longer be usable.', 'Generate a password reset link for a user who requested one, and send it to them manually.', 'Disable an account or change a user\'s role when their access needs change.'],
     gettingStarted: 'Use the invite form to create an invitation link for a new user. Invited users are central office admins by default and can access everything except this page.',
     important: ['School representatives are Submittable identities, not site accounts. Affiliations do not grant access. Set a primary reviewer per school and cycle, with application overrides only when needed.', 'Invitation and reset links are shown once — copy them before leaving the page and deliver them through a trusted channel.', 'Only site admins can open this page. Keep at least one active site admin account at all times.']
+  },
+  bulkLabels: {
+    title: 'Bulk Labels',
+    purpose: 'Apply or remove one or more Submittable labels on a list of submissions at once, without routing or opening each record.',
+    tasks: ['Paste submission IDs — numeric submission numbers or Submittable submission UUIDs, separated by lines, commas, or spaces.', 'Choose Add labels or Remove labels, select one or more labels, then queue a background job that updates them in Submittable.', 'Review the job result on the Jobs page and any IDs reported as unresolvable or failed.'],
+    gettingStarted: 'Paste the list of submission IDs, pick the action and labels, and confirm. The page reports how many IDs were resolved and lists any that could not be matched.',
+    important: ['Adding or removing labels writes to Submittable when the queued job runs; there is no undo.', 'IDs that cannot be resolved are skipped, and labels Submittable does not confirm are reported per label in the job result.', 'Removals run one request per submission per label, so large lists take longer than additions.']
   }
 } satisfies Record<string, PageHelpContent>
 

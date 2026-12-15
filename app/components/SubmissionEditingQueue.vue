@@ -90,71 +90,73 @@ const columns = [
       title="Unable to load editing queue"
       description="Please retry. No editing status has been changed."
     />
-    <UTable
-      :data="data?.submissions || []"
-      :columns="columns"
-      :loading="status === 'pending'"
-      empty="No confirmed open initial applications match. If editing metadata has not been synced, run submission extraction first."
-      class="border rounded-lg"
-    >
-      <template #select-cell="{ row }">
-        <UCheckbox
-          :model-value="selected.includes(row.original.submissionId)"
-          :aria-label="`Select ${row.original.submissionId}`"
-          :disabled="status === 'pending' || !!row.original.reminder?.needsReview"
-          @update:model-value="toggle(row.original.submissionId, $event === true)"
-        />
-      </template>
-      <template #applicant-cell="{ row }">
-        <p class="font-medium">
-          {{ row.original.mappedFields.FullName || [row.original.mappedFields.FirstName, row.original.mappedFields.LastName].filter(Boolean).join(' ') || 'Unnamed applicant' }}
-        </p>
-        <p class="text-xs text-muted">
-          {{ row.original.submissionIdInt || row.original.submissionId }}
-        </p>
-        <p class="text-xs">
-          {{ row.original.mappedFields.Email || row.original.mappedFields.ParentEmail || 'No mapped email' }}
-        </p>
-      </template>
-      <template #opened-cell="{ row }">
-        {{ date(row.original.editing.openedForEditingAt) }}
-      </template>
-      <template #age-cell="{ row }">
-        <ClientOnly>{{ days(row.original.editing.openedForEditingAt) }}</ClientOnly>
-      </template>
-      <template #checked-cell="{ row }">
-        {{ date(row.original.editing.editingCheckedAt) }}
-      </template>
-      <template #reminder-cell="{ row }">
-        <p>{{ row.original.reminder?.reminderCount || 0 }} sent</p>
-        <p class="text-xs">
-          {{ row.original.reminder?.lastReminderAt ? date(row.original.reminder.lastReminderAt) : 'Never through this feature' }}
-        </p>
-        <p
-          v-if="row.original.reminder?.needsReview"
-          class="text-warning text-xs"
-        >
-          Reminder pending or delivery/audit requires review — check Jobs and Submittable before sending again.
-        </p>
-      </template>
-      <template #actions-cell="{ row }">
-        <div class="flex gap-2">
-          <UButton
-            label="Details"
-            size="xs"
-            color="neutral"
-            variant="outline"
-            @click="detail = row.original; detailOpen = true"
-          />
-          <UButton
-            label="Send reminder"
-            size="xs"
+    <HorizontalScroll>
+      <UTable
+        :data="data?.submissions || []"
+        :columns="columns"
+        :loading="status === 'pending'"
+        empty="No confirmed open initial applications match. If editing metadata has not been synced, run submission extraction first."
+        class="border rounded-lg"
+      >
+        <template #select-cell="{ row }">
+          <UCheckbox
+            :model-value="selected.includes(row.original.submissionId)"
+            :aria-label="`Select ${row.original.submissionId}`"
             :disabled="status === 'pending' || !!row.original.reminder?.needsReview"
-            @click="remind([row.original.submissionId])"
+            @update:model-value="toggle(row.original.submissionId, $event === true)"
           />
-        </div>
-      </template>
-    </UTable>
+        </template>
+        <template #applicant-cell="{ row }">
+          <p class="font-medium">
+            {{ row.original.mappedFields.FullName || [row.original.mappedFields.FirstName, row.original.mappedFields.LastName].filter(Boolean).join(' ') || 'Unnamed applicant' }}
+          </p>
+          <p class="text-xs text-muted">
+            {{ row.original.submissionIdInt || row.original.submissionId }}
+          </p>
+          <p class="text-xs">
+            {{ row.original.mappedFields.Email || row.original.mappedFields.ParentEmail || 'No mapped email' }}
+          </p>
+        </template>
+        <template #opened-cell="{ row }">
+          {{ date(row.original.editing.openedForEditingAt) }}
+        </template>
+        <template #age-cell="{ row }">
+          <ClientOnly>{{ days(row.original.editing.openedForEditingAt) }}</ClientOnly>
+        </template>
+        <template #checked-cell="{ row }">
+          {{ date(row.original.editing.editingCheckedAt) }}
+        </template>
+        <template #reminder-cell="{ row }">
+          <p>{{ row.original.reminder?.reminderCount || 0 }} sent</p>
+          <p class="text-xs">
+            {{ row.original.reminder?.lastReminderAt ? date(row.original.reminder.lastReminderAt) : 'Never through this feature' }}
+          </p>
+          <p
+            v-if="row.original.reminder?.needsReview"
+            class="text-warning text-xs"
+          >
+            Reminder pending or delivery/audit requires review — check Jobs and Submittable before sending again.
+          </p>
+        </template>
+        <template #actions-cell="{ row }">
+          <div class="flex gap-2">
+            <UButton
+              label="Details"
+              size="xs"
+              color="neutral"
+              variant="outline"
+              @click="detail = row.original; detailOpen = true"
+            />
+            <UButton
+              label="Send reminder"
+              size="xs"
+              :disabled="status === 'pending' || !!row.original.reminder?.needsReview"
+              @click="remind([row.original.submissionId])"
+            />
+          </div>
+        </template>
+      </UTable>
+    </HorizontalScroll>
     <div class="flex gap-3 items-center justify-between">
       <UButton
         label="Previous"

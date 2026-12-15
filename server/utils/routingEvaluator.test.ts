@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { normalizeCycleRounds, resolveSubmissionRound } from './cycleRounds'
 import { buildReviewCompletionForSubmission } from './reviewCompletionRefresh'
-import { computeReviewCompletion, deriveGpaStatus, evaluateCondition, resolveGpa, routeSubmission, type RoutingContext, type RoutingStage } from './routingEvaluator'
+import { computeReviewCompletion, deriveGpaStatus, evaluateCondition, isConflictOfInterestReview, resolveGpa, routeSubmission, type RoutingContext, type RoutingStage } from './routingEvaluator'
 
 const stage = (stageId: string, order: number, role: RoutingStage['role'], routing: Partial<RoutingStage['routing']> = {}): RoutingStage => ({
   stageId,
@@ -85,6 +85,15 @@ describe('review completion evaluator', () => {
     })
   })
 
+  it('resolves an hs_upload DPSCD record as Complete without quarters, and Incomplete without a GPA', () => {
+    expect(resolveGpa(context({ gpa: { dpscd: { importSource: 'hs_upload', cumulativeGpa: 3.4 } } }))).toEqual({
+      status: 'Complete', cumulativeGpa: 3.4, source: 'dpscd'
+    })
+    expect(resolveGpa(context({ gpa: { dpscd: { importSource: 'hs_upload' } } }))).toEqual({
+      status: 'Incomplete', cumulativeGpa: null, source: null
+    })
+  })
+
   it('uses a completed Partial GPA review after full sources, before partial fallback statuses', () => {
     const partial = {
       stageId: 'partial', stageName: 'Partial GPA', status: 'complete', mappedData: { PartialGPA: '2.9' }
@@ -104,28 +113,31 @@ describe('review completion evaluator', () => {
     })
   })
 
-  it('resolves an accepted files GPA after Opt-In and before Partial', () => {
+  it('ignores legacy accepted document GPAs in official resolution', () => {
     const files = { runId: 'run-1', cumulativeGpa: 3.1, complete: true, multiplier: 1 }
-    expect(resolveGpa(context({ gpa: { files } }))).toEqual({ status: 'Complete', cumulativeGpa: 3.1, source: 'files' })
-    // Opt-In still outranks files
-    expect(resolveGpa(context({ gpa: { files, optIn: { cumulativeGpa: 3.8 } } }))).toEqual({
+    const legacyGpa = { dpscd: {}, files }
+    expect(resolveGpa(context({ gpa: legacyGpa }))).toEqual({ status: 'Incomplete', cumulativeGpa: null, source: null })
+    // Opt-In remains an official source.
+    expect(resolveGpa(context({ gpa: { ...legacyGpa, optIn: { cumulativeGpa: 3.8 } } }))).toEqual({
       status: 'Complete', cumulativeGpa: 3.8, source: 'optIn'
     })
-    // files still outranks a partial review
+    // Document evidence never overrides a partial review.
     const partial = { stageId: 'p', stageName: 'Partial GPA', status: 'complete', mappedData: { PartialGPA: '2.5' } }
-    expect(resolveGpa(context({ reviews: [partial], gpa: { files } }))).toEqual({
-      status: 'Complete', cumulativeGpa: 3.1, source: 'files'
+    expect(resolveGpa(context({ reviews: [partial], gpa: legacyGpa }))).toEqual({
+      status: 'Partial', cumulativeGpa: 2.5, source: 'partial'
     })
-    // partial-coverage acceptance resolves as Partial
-    expect(resolveGpa(context({ gpa: { files: { ...files, complete: false, multiplier: 0.6 } } }))).toEqual({
-      status: 'Partial', cumulativeGpa: 3.1, source: 'files'
-    })
-    // without an accepted run the files data is inert
-    expect(resolveGpa(context({ gpa: { files: { cumulativeGpa: 3.1 } } }))).toEqual({
+    // Partial document evidence remains advisory.
+    const partialFiles = { dpscd: {}, files: { ...files, complete: false, multiplier: 0.6 } }
+    expect(resolveGpa(context({ gpa: partialFiles }))).toEqual({
       status: 'Incomplete', cumulativeGpa: null, source: null
     })
-    // recording still outranks files
-    expect(resolveGpa(context({ reviews: [recordingReview(2.0)], gpa: { files } }))).toEqual({
+    // Without an accepted run the files data is also inert.
+    const unaccepted = { dpscd: {}, files: { cumulativeGpa: 3.1 } }
+    expect(resolveGpa(context({ gpa: unaccepted }))).toEqual({
+      status: 'Incomplete', cumulativeGpa: null, source: null
+    })
+    // Recording remains the preferred official source.
+    expect(resolveGpa(context({ reviews: [recordingReview(2.0)], gpa: legacyGpa }))).toEqual({
       status: 'Complete', cumulativeGpa: 2.0, source: 'recording'
     })
   })
@@ -133,7 +145,7 @@ describe('review completion evaluator', () => {
   it('classifies an uploaded Opt-In GPA with explicitly insufficient attendance as Opt-In Partial', () => {
     const partial = context({
       submission: { ...context().submission, mappedFields: { CumulativeGPA: 3.5 } },
-      gpa: { optIn: { enrolledMinTerms: 'no', enrolledMinTermsFlag: false, termsEnrolled: 2, cumulativeGpa: 3.2 } }
+      gpa: { optIn: { enrolledMinTerms: 'no', enrolledMinTermsFlag: false, termsEnrolled: 2, cumulativeGpa: 3.2, multipleSchools: true } }
     })
 
     expect(deriveGpaStatus(partial)).toBe('Opt-In Partial')
@@ -163,6 +175,40 @@ describe('review completion evaluator', () => {
     }, [stage('essay', 10, 'work', { statusRules: [{ name: 'default', status: 'Needs Two Reviews', complete: false }] })])
 
     expect(result.reviewCompletion).toEqual([expect.objectContaining({ stageId: 'essay', status: 'Needs Two Reviews', complete: false })])
+  })
+
+  it('ignores ConflictOfInterest=Yes reviews in status rules and completion', () => {
+    const essay = stage('essay', 10, 'work', {
+      statusRules: [
+        { name: 'done', when: { all: [{ kind: 'reviewCount', stageId: 'essay', op: 'gte', value: 1 }] }, status: 'Essay Scoring Complete', complete: true },
+        { name: 'default', status: 'Needs Two Reviews', complete: false }
+      ]
+    })
+    const review = (conflict: string) => ({
+      stageId: 'essay',
+      status: 'complete',
+      completedAt: '2026-01-01',
+      mappedData: { ConflictOfInterest: conflict }
+    })
+
+    expect(isConflictOfInterestReview(review('Yes'))).toBe(true)
+    expect(isConflictOfInterestReview(review('yes'))).toBe(true)
+    expect(isConflictOfInterestReview(review('No'))).toBe(false)
+    expect(isConflictOfInterestReview(review(''))).toBe(false)
+
+    const conflicted = buildReviewCompletionForSubmission(
+      { submissionId: 'sub-1', mappedFields: {}, isMapped: true },
+      [essay],
+      [review('Yes')]
+    )
+    expect(conflicted.reviewCompletion[0]).toMatchObject({ status: 'Needs Two Reviews', complete: false })
+
+    const clean = buildReviewCompletionForSubmission(
+      { submissionId: 'sub-1', mappedFields: {}, isMapped: true },
+      [essay],
+      [review('No')]
+    )
+    expect(clean.reviewCompletion[0]).toMatchObject({ status: 'Essay Scoring Complete', complete: true, required: true })
   })
 
   it('marks a mapped initial stage complete through its status rules', () => {

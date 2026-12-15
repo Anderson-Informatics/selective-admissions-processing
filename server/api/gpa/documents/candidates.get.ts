@@ -25,8 +25,7 @@ interface CandidateRow {
   hasIncludeLabel: boolean
   hasExcludeLabel: boolean
   gpaStatus?: string
-  resolvedSource?: string
-  latestRun?: { state: string, revision: number, coreGpa?: number | null, updatedAt?: Date }
+  latestRun?: { state: string, assessment?: string, revision: number, coreGpa?: number | null, updatedAt?: Date }
 }
 
 export default defineEventHandler(async (event) => {
@@ -54,7 +53,7 @@ export default defineEventHandler(async (event) => {
   const labelsFor = (policy: GpaDocumentsPolicy) => labelResolutions.get(`${policy.includeLabelPattern}${policy.excludeLabelPattern}`)!
 
   const submissions = await SubmissionModel.find({ cycleId })
-    .select('submissionId submissionIdInt applicationId labelIds mappedFields.FullName mappedFields.FirstName mappedFields.LastName status gpaStatus gpaDpscd gpaOptIn gpaFiles')
+    .select('submissionId submissionIdInt applicationId labelIds mappedFields.FullName mappedFields.FirstName mappedFields.LastName status gpaStatus')
     .lean()
   const active = submissions.filter(s => !isWithdrawnSubmission(s))
 
@@ -66,21 +65,21 @@ export default defineEventHandler(async (event) => {
       { $unwind: '$fieldData' },
       { $match: { 'fieldData.formFieldId': { $in: [...allFieldIds] } } },
       { $unwind: { path: '$fieldData.files', preserveNullAndEmptyArrays: false } },
-      { $group: { _id: '$submissionId', count: { $sum: 1 } } }
+      { $group: { _id: { submissionId: '$submissionId', fieldId: '$fieldData.formFieldId' }, count: { $sum: 1 } } }
     ])
-    for (const row of grouped) fileCounts.set(row._id, row.count)
+    for (const row of grouped) fileCounts.set(`${row._id.submissionId}|${row._id.fieldId}`, row.count)
   }
 
   // Latest run per submission.
-  const latestRuns = new Map<string, { state: string, revision: number, coreGpa?: number | null, updatedAt?: Date }>()
+  const latestRuns = new Map<string, { state: string, assessment?: string, revision: number, coreGpa?: number | null, updatedAt?: Date }>()
   const runRows = await GpaDocumentRunModel.aggregate([
     { $match: { cycleId } },
     { $sort: { revision: -1 } },
-    { $group: { _id: '$submissionId', state: { $first: '$state' }, revision: { $first: '$revision' }, results: { $first: '$results' }, updatedAt: { $first: '$updatedAt' } } }
+    { $group: { _id: '$submissionId', state: { $first: '$state' }, revision: { $first: '$revision' }, assessment: { $first: '$assessment.outcome' }, results: { $first: '$results' }, updatedAt: { $first: '$updatedAt' } } }
   ])
   for (const row of runRows) {
     const core = (row.results || []).find((r: { scope: string }) => r.scope === 'core')
-    latestRuns.set(row._id, { state: row.state, revision: row.revision, coreGpa: core?.value ?? null, updatedAt: row.updatedAt })
+    latestRuns.set(row._id, { state: row.state, assessment: row.assessment, revision: row.revision, coreGpa: core?.value ?? null, updatedAt: row.updatedAt })
   }
 
   const records: CandidateRow[] = []
@@ -97,7 +96,10 @@ export default defineEventHandler(async (event) => {
 
     if (policy?.enabled) {
       const labels = labelsFor(policy)
-      if (labels.includeLabelId && !labelIds.includes(labels.includeLabelId)) {
+      if (!labels.includeLabelId) {
+        hasIncludeLabel = false
+        reasons.push('required include label could not be resolved')
+      } else if (!labelIds.includes(labels.includeLabelId)) {
         hasIncludeLabel = false
         reasons.push(`missing label (${labels.includeLabelName || policy.includeLabelPattern})`)
       }
@@ -107,7 +109,7 @@ export default defineEventHandler(async (event) => {
       }
     }
 
-    const fileCount = fileCounts.get(submission.submissionId) || 0
+    const fileCount = [...new Set(policy?.uploadFieldIds || [])].reduce((sum, fieldId) => sum + (fileCounts.get(`${submission.submissionId}|${fieldId}`) || 0), 0)
     if (policy?.enabled && policy.uploadFieldIds.length && !fileCount) reasons.push('no files')
 
     const fields = (submission.mappedFields || {}) as Record<string, unknown>
@@ -127,9 +129,6 @@ export default defineEventHandler(async (event) => {
       hasIncludeLabel,
       hasExcludeLabel,
       gpaStatus: submission.gpaStatus,
-      resolvedSource: (submission as { gpaFiles?: boolean, gpaDpscd?: boolean, gpaOptIn?: boolean }).gpaFiles
-        ? 'files'
-        : (submission as { gpaDpscd?: boolean }).gpaDpscd ? 'dpscd' : (submission as { gpaOptIn?: boolean }).gpaOptIn ? 'optin' : undefined,
       latestRun: latestRuns.get(submission.submissionId)
     })
   }

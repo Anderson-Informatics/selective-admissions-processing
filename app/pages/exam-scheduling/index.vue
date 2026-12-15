@@ -11,10 +11,11 @@ interface ExamConfig {
   mllLabelId?: string
   messageTemplateId?: string
   testSubmissionId?: string
-  groups: Record<string, { min: number, max: number, note?: string }>
+  groups: Record<string, Record<string, { min: number, max: number, note?: string }>>
   testDurations: Record<'iep504' | 'mll' | 'general', string>
 }
-interface ExamScheduleData { cycleId: string, config: ExamConfig, sessions: Session[], groups: GroupDef[] }
+interface ExamLocationOption { key: string, name: string, groups: GroupDef[] }
+interface ExamScheduleData { cycleId: string, config: ExamConfig, sessions: Session[], locations: ExamLocationOption[] }
 interface PreviewRow {
   key: string
   name: string
@@ -37,6 +38,7 @@ interface MemberDetail {
   accommodations: Array<{ source: string, value: string }>
   reviewNeeded: boolean
   missingRequiredReviews: string[]
+  rescheduled?: boolean
 }
 interface PreviewResult {
   session: Session
@@ -73,7 +75,10 @@ const { data } = await useAsyncData<ExamScheduleData | null>(
 )
 
 const config = ref<ExamConfig | null>(null)
-const schedulableGroups = computed(() => (data.value?.groups || []).filter(group => group.schedulable))
+const locationItems = computed<SelectItem[]>(() => (data.value?.locations || []).map(location => ({ label: location.name, value: location.key })))
+const selectedLocation = ref('king')
+const locationGroups = computed(() => data.value?.locations.find(location => location.key === selectedLocation.value)?.groups || [])
+const schedulableGroups = computed(() => locationGroups.value.filter(group => group.schedulable))
 const sessionItems = computed<SelectItem[]>(() => (data.value?.sessions || []).map(session => ({ label: `${session.date} — ${session.name} (${session.count})`, value: session.labelId })))
 const selectedSessionId = ref<string | undefined>()
 
@@ -114,7 +119,7 @@ async function runPreview() {
   try {
     const result = await $fetch<PreviewResult>('/api/exam-schedule/preview', {
       method: 'POST',
-      body: { cycleId, sessionLabelId }
+      body: { cycleId, sessionLabelId, location: selectedLocation.value }
     })
     if (requestId === previewRequestId && selectedCycleId.value === cycleId && selectedSessionId.value === sessionLabelId) preview.value = result
   } catch (error: unknown) {
@@ -130,7 +135,7 @@ const selectedGroupKey = ref<string | null>(null)
 const selectedGroup = computed(() => preview.value?.rows.find(row => row.key === selectedGroupKey.value))
 const groupMembers = computed(() => (selectedGroup.value?.submissionIds || []).map(id => preview.value!.members[id]!).filter(Boolean))
 const canFinalize = computed(() => Boolean(preview.value && !previewing.value && !preview.value.blockers.length && !preview.value.missingLabels.length))
-watch([selectedCycleId, selectedSessionId], () => {
+watch([selectedCycleId, selectedSessionId, selectedLocation], () => {
   previewRequestId++
   previewing.value = false
   preview.value = null
@@ -145,7 +150,7 @@ async function testMessage(groupKey: string) {
   try {
     const result = await $fetch<{ unresolved: string[], unknownLibraries: string[] }>('/api/exam-schedule/test-message', {
       method: 'POST',
-      body: { cycleId: data.value.cycleId, sessionLabelId: selectedSessionId.value, groupKey }
+      body: { cycleId: data.value.cycleId, sessionLabelId: selectedSessionId.value, groupKey, location: selectedLocation.value }
     })
     const warnings = [...result.unresolved.map(token => `Unresolved: ${token}`), ...result.unknownLibraries.map(key => `Unknown library: ${key}`)]
     toast.add({
@@ -177,7 +182,7 @@ async function finalize() {
   try {
     const result = await $fetch<{ jobId: string, assigned: number }>('/api/exam-schedule/finalize', {
       method: 'POST',
-      body: { cycleId: data.value.cycleId, sessionLabelId: selectedSessionId.value }
+      body: { cycleId: data.value.cycleId, sessionLabelId: selectedSessionId.value, location: selectedLocation.value }
     })
     confirmFinalize.value = false
     toast.add({
@@ -190,6 +195,55 @@ async function finalize() {
     toast.add({ title: message, color: 'error' })
   } finally {
     finalizing.value = false
+  }
+}
+
+interface ReschedulePreview {
+  pastSession: { labelId: string, name: string, date: string }
+  nextSession: { labelId: string, name: string, date: string }
+  totalMembers: number
+  alreadyTaken: number
+  rescheduling: Array<{ submissionId: string, submissionIdInt?: number, fullName: string }>
+}
+const confirmReschedule = ref(false)
+const reschedulePreview = ref<ReschedulePreview | null>(null)
+const rescheduling = ref(false)
+async function previewReschedule() {
+  if (!data.value || !selectedSessionId.value) return
+  rescheduling.value = true
+  try {
+    reschedulePreview.value = await $fetch<ReschedulePreview>('/api/exam-schedule/reschedule', {
+      method: 'POST',
+      body: { cycleId: data.value.cycleId, sessionLabelId: selectedSessionId.value, dryRun: true }
+    })
+    confirmReschedule.value = true
+  } catch (error: unknown) {
+    const message = (error as { data?: { statusMessage?: string } }).data?.statusMessage || 'Reschedule preview failed'
+    toast.add({ title: message, color: 'error' })
+  } finally {
+    rescheduling.value = false
+  }
+}
+async function reschedule() {
+  if (!data.value || !reschedulePreview.value) return
+  rescheduling.value = true
+  try {
+    const result = await $fetch<{ jobId: string, rescheduling: number, nextSession: string }>('/api/exam-schedule/reschedule', {
+      method: 'POST',
+      body: { cycleId: data.value.cycleId, sessionLabelId: reschedulePreview.value.pastSession.labelId }
+    })
+    confirmReschedule.value = false
+    reschedulePreview.value = null
+    toast.add({
+      title: `Reschedule job queued for ${result.rescheduling} submissions`,
+      description: `Moving to ${result.nextSession}. Follow progress on the Jobs page.`,
+      color: 'success'
+    })
+  } catch (error: unknown) {
+    const message = (error as { data?: { statusMessage?: string } }).data?.statusMessage || 'Reschedule failed'
+    toast.add({ title: message, color: 'error' })
+  } finally {
+    rescheduling.value = false
   }
 }
 
@@ -299,6 +353,22 @@ const previewColumns = computed<TableColumn<PreviewRow>[]>(() => ([
           </UFormField>
         </div>
 
+        <div class="mt-4 flex items-center gap-3">
+          <UFormField
+            label="Location"
+            class="w-48"
+          >
+            <USelect
+              v-model="selectedLocation"
+              :items="locationItems"
+              class="w-full"
+            />
+          </UFormField>
+          <p class="text-sm text-muted">
+            Group minimums/maximums below apply to {{ data?.locations.find(l => l.key === selectedLocation)?.name }}.
+          </p>
+        </div>
+
         <table class="mt-6 w-full text-sm">
           <thead>
             <tr class="text-left text-muted">
@@ -336,7 +406,7 @@ const previewColumns = computed<TableColumn<PreviewRow>[]>(() => ([
               </td>
               <td class="py-2 pr-4">
                 <UInput
-                  v-model.number="config.groups[group.key]!.min"
+                  v-model.number="config.groups[selectedLocation]![group.key]!.min"
                   type="number"
                   :min="0"
                   class="w-24"
@@ -344,7 +414,7 @@ const previewColumns = computed<TableColumn<PreviewRow>[]>(() => ([
               </td>
               <td class="py-2">
                 <UInput
-                  v-model.number="config.groups[group.key]!.max"
+                  v-model.number="config.groups[selectedLocation]![group.key]!.max"
                   type="number"
                   :min="0"
                   class="w-24"
@@ -359,7 +429,7 @@ const previewColumns = computed<TableColumn<PreviewRow>[]>(() => ([
           class="mt-4"
         >
           <UTextarea
-            v-model="config.groups.RED!.note"
+            v-model="config.groups[selectedLocation]!.RED!.note"
             class="w-full"
             :rows="2"
             placeholder="e.g. Please bring a copy of your child's IEP or 504 plan if you would like them to receive testing accommodations."
@@ -405,6 +475,12 @@ const previewColumns = computed<TableColumn<PreviewRow>[]>(() => ([
             Schedule preview
           </h2>
           <USelect
+            v-model="selectedLocation"
+            :items="locationItems"
+            class="w-40"
+            placeholder="Location"
+          />
+          <USelect
             v-model="selectedSessionId"
             :items="sessionItems"
             class="w-64"
@@ -423,6 +499,14 @@ const previewColumns = computed<TableColumn<PreviewRow>[]>(() => ([
             color="primary"
             :disabled="!canFinalize || finalizing"
             @click="confirmFinalize = true"
+          />
+          <UButton
+            label="Reschedule no-shows"
+            icon="i-lucide-calendar-clock"
+            variant="outline"
+            :loading="rescheduling && !confirmReschedule"
+            :disabled="!selectedSessionId"
+            @click="previewReschedule"
           />
         </div>
       </template>
@@ -481,44 +565,46 @@ const previewColumns = computed<TableColumn<PreviewRow>[]>(() => ([
         </div>
         <div class="flex flex-col gap-4 lg:flex-row">
           <div :class="selectedGroup ? 'min-w-0 lg:w-1/3' : 'min-w-0 w-full'">
-            <UTable
-              :data="preview.rows"
-              :columns="previewColumns"
-              @select="(_event, row) => selectedGroupKey = row.original.key"
-            >
-              <template #name-cell="{ row }">
-                <button
-                  type="button"
-                  class="text-left font-medium text-primary hover:underline"
-                  :aria-expanded="selectedGroupKey === row.original.key"
-                  @click.stop="selectedGroupKey = row.original.key"
-                >
-                  {{ row.original.name }}
-                </button>
-              </template>
-              <template #labelNames-cell="{ row }">
-                {{ row.original.labelNames.join(' + ') || '—' }}
-              </template>
-              <template #count-cell="{ row }">
-                <UBadge
-                  :color="row.original.overMax || row.original.underMin ? 'error' : 'neutral'"
-                  variant="subtle"
-                >
-                  {{ row.original.count }}<template v-if="row.original.max != null">
-                    / {{ row.original.min }}–{{ row.original.max }}
-                  </template>
-                </UBadge>
-              </template>
-              <template #actions-cell="{ row }">
-                <UButton
-                  label="Test message"
-                  size="xs"
-                  variant="outline"
-                  :loading="testingGroup === row.original.key"
-                  @click.stop="testMessage(row.original.key)"
-                />
-              </template>
-            </UTable>
+            <HorizontalScroll>
+              <UTable
+                :data="preview.rows"
+                :columns="previewColumns"
+                @select="(_event, row) => selectedGroupKey = row.original.key"
+              >
+                <template #name-cell="{ row }">
+                  <button
+                    type="button"
+                    class="text-left font-medium text-primary hover:underline"
+                    :aria-expanded="selectedGroupKey === row.original.key"
+                    @click.stop="selectedGroupKey = row.original.key"
+                  >
+                    {{ row.original.name }}
+                  </button>
+                </template>
+                <template #labelNames-cell="{ row }">
+                  {{ row.original.labelNames.join(' + ') || '—' }}
+                </template>
+                <template #count-cell="{ row }">
+                  <UBadge
+                    :color="row.original.overMax || row.original.underMin ? 'error' : 'neutral'"
+                    variant="subtle"
+                  >
+                    {{ row.original.count }}<template v-if="row.original.max != null">
+                      / {{ row.original.min }}–{{ row.original.max }}
+                    </template>
+                  </UBadge>
+                </template>
+                <template #actions-cell="{ row }">
+                  <UButton
+                    label="Test message"
+                    size="xs"
+                    variant="outline"
+                    :loading="testingGroup === row.original.key"
+                    @click.stop="testMessage(row.original.key)"
+                  />
+                </template>
+              </UTable>
+            </HorizontalScroll>
           </div>
           <Transition
             enter-active-class="motion-safe:transition motion-safe:duration-200"
@@ -542,44 +628,56 @@ const previewColumns = computed<TableColumn<PreviewRow>[]>(() => ([
                   @click="selectedGroupKey = null"
                 />
               </div>
-              <UTable
-                :data="groupMembers"
-                :columns="memberColumns"
-                empty="No students assigned to this group."
-              >
-                <template #fullName-cell="{ row }">
-                  <a
-                    :href="`https://dpscd.submittable.com/submissions/${row.original.submissionId}`"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="font-medium text-primary hover:underline"
-                  >{{ row.original.fullName || 'Unnamed student' }}</a>
-                </template>
-                <template #specialLabels-cell="{ row }">
-                  {{ row.original.specialLabels.join(', ') || '—' }}
-                </template>
-                <template #accommodations-cell="{ row }">
-                  <div
-                    v-for="item in row.original.accommodations"
-                    :key="item.source"
-                    class="whitespace-normal"
-                  >
-                    {{ item.source }}: {{ item.value }}
-                  </div>
-                  <span v-if="!row.original.accommodations.length">—</span>
-                </template>
-                <template #reviewNeeded-cell="{ row }">
-                  <UBadge
-                    v-if="row.original.reviewNeeded"
-                    color="warning"
-                    variant="subtle"
-                    class="whitespace-normal"
-                  >
-                    Review needed before testing
-                  </UBadge>
-                  <span v-else>—</span>
-                </template>
-              </UTable>
+              <HorizontalScroll>
+                <UTable
+                  :data="groupMembers"
+                  :columns="memberColumns"
+                  empty="No students assigned to this group."
+                >
+                  <template #fullName-cell="{ row }">
+                    <a
+                      :href="`https://dpscd.submittable.com/submissions/${row.original.submissionId}`"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="font-medium text-primary hover:underline"
+                    >{{ row.original.fullName || 'Unnamed student' }}</a>
+                  </template>
+                  <template #specialLabels-cell="{ row }">
+                    {{ row.original.specialLabels.join(', ') || '—' }}
+                  </template>
+                  <template #accommodations-cell="{ row }">
+                    <div
+                      v-for="item in row.original.accommodations"
+                      :key="item.source"
+                      class="whitespace-normal"
+                    >
+                      {{ item.source }}: {{ item.value }}
+                    </div>
+                    <span v-if="!row.original.accommodations.length">—</span>
+                  </template>
+                  <template #reviewNeeded-cell="{ row }">
+                    <div class="flex flex-wrap gap-1">
+                      <UBadge
+                        v-if="row.original.reviewNeeded"
+                        color="warning"
+                        variant="subtle"
+                        class="whitespace-normal"
+                      >
+                        Review needed before testing
+                      </UBadge>
+                      <UBadge
+                        v-if="row.original.rescheduled"
+                        color="info"
+                        variant="subtle"
+                        class="whitespace-normal"
+                      >
+                        Rescheduled
+                      </UBadge>
+                      <span v-if="!row.original.reviewNeeded && !row.original.rescheduled">—</span>
+                    </div>
+                  </template>
+                </UTable>
+              </HorizontalScroll>
             </section>
           </Transition>
         </div>
@@ -616,6 +714,69 @@ const previewColumns = computed<TableColumn<PreviewRow>[]>(() => ([
             :loading="finalizing"
             :disabled="!canFinalize"
             @click="finalize"
+          />
+        </div>
+      </template>
+    </UModal>
+
+    <UModal
+      v-model:open="confirmReschedule"
+      title="Reschedule no-shows?"
+    >
+      <template #body>
+        <div
+          v-if="reschedulePreview"
+          class="space-y-3 text-sm"
+        >
+          <p>
+            <strong>{{ reschedulePreview.rescheduling.length }}</strong> of
+            {{ reschedulePreview.totalMembers }} members of
+            <strong>{{ reschedulePreview.pastSession.name }}</strong> are missing the
+            “HSPT Taken” label ({{ reschedulePreview.alreadyTaken }} already have it).
+          </p>
+          <p>
+            Each will have the {{ reschedulePreview.pastSession.name }} label removed and receive the
+            <strong>{{ reschedulePreview.nextSession.name }}</strong>
+            ({{ reschedulePreview.nextSession.date }}) label plus “00-Reschedule Exam” as a background job.
+          </p>
+          <ul
+            v-if="reschedulePreview.rescheduling.length"
+            class="max-h-64 space-y-1 overflow-y-auto"
+          >
+            <li
+              v-for="member in reschedulePreview.rescheduling"
+              :key="member.submissionId"
+            >
+              <a
+                :href="`https://dpscd.submittable.com/submissions/${member.submissionId}`"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="font-medium text-primary hover:underline"
+              >{{ member.fullName || 'Unnamed student' }} — {{ member.submissionIdInt ?? member.submissionId }}</a>
+            </li>
+          </ul>
+          <UAlert
+            v-else
+            color="info"
+            variant="subtle"
+            title="Nothing to reschedule"
+            description="Every member of this session already has the “HSPT Taken” label."
+          />
+        </div>
+      </template>
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <UButton
+            label="Cancel"
+            variant="outline"
+            @click="confirmReschedule = false"
+          />
+          <UButton
+            :label="`Reschedule ${reschedulePreview?.rescheduling.length ?? 0} students`"
+            color="primary"
+            :loading="rescheduling"
+            :disabled="!reschedulePreview?.rescheduling.length"
+            @click="reschedule"
           />
         </div>
       </template>

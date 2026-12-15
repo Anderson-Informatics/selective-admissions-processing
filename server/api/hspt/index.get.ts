@@ -11,7 +11,10 @@ export default defineEventHandler(async (event) => {
     needsReview,
     q,
     page,
-    limit
+    limit,
+    sort,
+    order,
+    matchType
   } = getQuery(event) as {
     cycleId?: string
     status?: string
@@ -19,6 +22,9 @@ export default defineEventHandler(async (event) => {
     q?: string
     page?: string
     limit?: string
+    sort?: string
+    order?: string
+    matchType?: string
   }
 
   if (!cycleId) {
@@ -42,17 +48,25 @@ export default defineEventHandler(async (event) => {
       { optCd: pattern }
     ]
   }
+  if (matchType?.trim()) {
+    filter.matchType = matchType.trim()
+  }
 
   const pageNumber = Math.max(1, Number(page) || 1)
   const pageSize = Math.min(100, Math.max(1, Number(limit) || 25))
 
-  const [results, total] = await Promise.all([
+  const sortSpec: Record<string, 1 | -1> = sort === 'matchScore'
+    ? { matchScore: order === 'asc' ? 1 : -1, lastName: 1, firstName: 1 }
+    : { lastName: 1, firstName: 1 }
+
+  const [results, total, matchTypes] = await Promise.all([
     HSPTResultModel.find(filter)
-      .sort({ lastName: 1, firstName: 1 })
+      .sort(sortSpec)
       .skip((pageNumber - 1) * pageSize)
       .limit(pageSize)
       .lean(),
-    HSPTResultModel.countDocuments(filter)
+    HSPTResultModel.countDocuments(filter),
+    HSPTResultModel.distinct('matchType', { cycleId, matchType: { $exists: true, $nin: [null, ''] } })
   ])
 
   const submissionIds = [...new Set(results.map(r => r.linkedSubmissionId).filter((id): id is string => !!id))]
@@ -69,6 +83,7 @@ export default defineEventHandler(async (event) => {
   return {
     results: resultsWithSubmissions,
     total,
+    matchTypes: matchTypes.filter((t): t is string => typeof t === 'string' && !!t).sort(),
     page: pageNumber,
     limit: pageSize
   }

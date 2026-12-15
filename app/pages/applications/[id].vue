@@ -33,7 +33,6 @@ interface GpaDocumentsConfig {
   plusMinusEnabled: boolean
   aPlusAs43: boolean
   rollupSubscores: boolean
-  autoAccept: boolean
   coreCourseMap: Record<string, string>
 }
 interface ScoringConfig {
@@ -43,9 +42,10 @@ interface ScoringConfig {
   gpaBonusPoints: number
   dpscdBonusPoints: number
   marygroveBonuses: { primary: number, secondary: number }
-  internalForm: { formId: string, fields: Record<string, InternalFieldMapping> }
+  internalForm: { formId: string, enabled: boolean, fields: Record<string, InternalFieldMapping> }
   gpaStatusLabels: Record<string, string>
   gpaDocuments: GpaDocumentsConfig
+  gpaImportSource: 'dpscd_api' | 'hs_upload'
 }
 interface Application { _id: string, cycleId: string, name: string, type: string, projectId: string, initialFormId?: string, active: boolean, rounds?: ApplicationRound[], scoring?: Partial<ScoringConfig>, decisionScoring?: DecisionConfig, placementPathway?: string | null, stages: ReviewStage[] }
 interface Template { key: string, name: string, description?: string, draft?: boolean }
@@ -87,7 +87,8 @@ const emptyScoring = (): ScoringConfig => ({
   gpaBonusPoints: 5,
   dpscdBonusPoints: 10,
   marygroveBonuses: { primary: 10, secondary: 5 },
-  internalForm: { formId: '', fields: {} },
+  internalForm: { formId: '', enabled: true, fields: {} },
+  gpaImportSource: 'dpscd_api',
   gpaStatusLabels: {},
   gpaDocuments: {
     enabled: false,
@@ -101,7 +102,6 @@ const emptyScoring = (): ScoringConfig => ({
     plusMinusEnabled: false,
     aPlusAs43: true,
     rollupSubscores: true,
-    autoAccept: false,
     coreCourseMap: {}
   }
 })
@@ -340,6 +340,10 @@ const pathwayItems: SelectItem[] = [
   { label: 'None', value: 'none' },
   { label: 'Score-based', value: 'score' },
   { label: 'Decision-based', value: 'decision' }
+]
+const gpaImportSourceItems: SelectItem[] = [
+  { label: 'DPSCD API', value: 'dpscd_api' },
+  { label: 'HS SIS upload', value: 'hs_upload' }
 ]
 const GPA_STATUS_ITEMS = [
   { label: 'Complete', value: 'Complete' },
@@ -747,6 +751,17 @@ async function applyTemplate() {
                 class="w-full"
               />
             </UFormField>
+            <UFormField
+              label="GPA import source"
+              help="Which GPA ingestion writes to this application's submissions. HS SIS upload applications are skipped by the DPSCD API import."
+            >
+              <USelect
+                v-model="state.scoring.gpaImportSource"
+                :items="gpaImportSourceItems"
+                value-key="value"
+                class="w-full"
+              />
+            </UFormField>
             <UFormField label="Placement pathway">
               <USelect
                 v-model="state.placementPathway"
@@ -831,7 +846,7 @@ async function applyTemplate() {
                   GPA document processing
                 </h3>
                 <p class="text-sm text-muted">
-                  AI-assisted extraction of uploaded academic documents (report cards, transcripts) into reviewed GPA proposals. Results land in the /gpa/documents review queue; staff acceptance is required before they resolve as the files GPA source.
+                  Advisory document completeness checks and machine GPA comparisons against human GPA Recording reviews. Results never change official GPA records, status, scores, labels, or routing.
                 </p>
               </div>
               <UCheckbox
@@ -967,11 +982,6 @@ async function applyTemplate() {
                   />
                 </UFormField>
               </div>
-              <UCheckbox
-                v-model="state.scoring.gpaDocuments.autoAccept"
-                label="Auto-accept fully-validated complete results without staff review"
-                help="Only clean, unflagged extractions meeting every policy check auto-accept. Leave off for pilot phases."
-              />
               <div class="border-t pt-3 space-y-2">
                 <div>
                   <div class="text-sm font-medium">
@@ -1042,6 +1052,11 @@ async function applyTemplate() {
                   {{ internalFormName || (state.scoring.internalForm.formId ? state.scoring.internalForm.formId : 'None — set by metadata sync from the project') }}
                 </div>
               </div>
+              <UCheckbox
+                v-model="state.scoring.internalForm.enabled"
+                label="Write scores to this form during score compilation"
+                :disabled="!state.scoring.internalForm.formId"
+              />
             </div>
             <p
               v-if="internalFormLoading"
@@ -1175,35 +1190,37 @@ async function applyTemplate() {
               </ul>
             </template>
           </UAlert>
-          <UTable
-            :data="state.stages"
-            :columns="stageColumns"
-            class="border rounded-lg"
-          >
-            <template #order-cell="{ row }">
-              <UInput
-                v-model.number="row.original.order"
-                type="number"
-                class="w-20"
-              />
-            </template>
-            <template #role-cell="{ row }">
-              <USelect
-                v-model="row.original.role"
-                :items="roleItems"
-                class="w-32"
-              />
-            </template>
-            <template #routing-cell="{ row }">
-              <UButton
-                size="xs"
-                :label="selectedStage?.stageId === row.original.stageId ? 'Editing' : row.original.routingDraft?.enabled ? 'Configured' : 'Configure'"
-                :color="selectedStage?.stageId === row.original.stageId ? 'primary' : 'neutral'"
-                variant="soft"
-                @click="selectStage(row.index)"
-              />
-            </template>
-          </UTable>
+          <HorizontalScroll>
+            <UTable
+              :data="state.stages"
+              :columns="stageColumns"
+              class="border rounded-lg"
+            >
+              <template #order-cell="{ row }">
+                <UInput
+                  v-model.number="row.original.order"
+                  type="number"
+                  class="w-20"
+                />
+              </template>
+              <template #role-cell="{ row }">
+                <USelect
+                  v-model="row.original.role"
+                  :items="roleItems"
+                  class="w-32"
+                />
+              </template>
+              <template #routing-cell="{ row }">
+                <UButton
+                  size="xs"
+                  :label="selectedStage?.stageId === row.original.stageId ? 'Editing' : row.original.routingDraft?.enabled ? 'Configured' : 'Configure'"
+                  :color="selectedStage?.stageId === row.original.stageId ? 'primary' : 'neutral'"
+                  variant="soft"
+                  @click="selectStage(row.index)"
+                />
+              </template>
+            </UTable>
+          </HorizontalScroll>
         </section>
 
         <aside>

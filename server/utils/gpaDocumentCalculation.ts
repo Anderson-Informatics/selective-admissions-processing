@@ -1,6 +1,6 @@
 import type { DocumentExtraction } from './gpaDocumentExtraction'
 import type { GpaCourseRow, GpaDocumentIssue, GpaPrintedCandidate, GpaScopeResult } from '../models/GpaDocumentRun'
-import { classifyCourseName, gradePointsFor, inferGradeLevelFromName, inferTermFromLabel, normalizeCourseName, normalizeSchoolYear, partialFilesMultiplier, type CoreArea, type GpaDocumentsPolicy } from './gpaDocumentPolicy'
+import { classifyCourseName, gradePointsFor, inferGradeLevelFromName, inferTermFromLabel, normalizeCourseName, normalizeSchoolYear, type CoreArea, type GpaDocumentsPolicy } from './gpaDocumentPolicy'
 
 // ---------------------------------------------------------------------------
 // Deterministic GPA document math — pure functions, no I/O.
@@ -31,8 +31,8 @@ export function matchStudentName(documentName: string | undefined, applicant: Ap
   const doc = normalizePersonName(documentName)
   if (!doc) return 'missing'
   const full = normalizePersonName(applicant.fullName) || `${normalizePersonName(applicant.firstName)} ${normalizePersonName(applicant.lastName)}`.trim()
-  const first = normalizePersonName(applicant.firstName)
-  const last = normalizePersonName(applicant.lastName)
+  const first = normalizePersonName(applicant.firstName) || full.split(' ')[0] || ''
+  const last = normalizePersonName(applicant.lastName) || full.split(' ').at(-1) || ''
   if (!full) return 'missing'
   const docParts = doc.split(' ')
   const applicantParts = full.split(' ')
@@ -43,8 +43,8 @@ export function matchStudentName(documentName: string | undefined, applicant: Ap
   const explicit = `${last} ${first}`.trim()
   const reversedExplicit = docParts.join(' ') === [last, first].filter(Boolean).join(' ') || doc === [last, first].filter(Boolean).join(' ')
   if ((forward || reversed || reversedExplicit) && first && last) return 'match'
-  if (first && last && doc.includes(last) && doc.includes(first)) return 'match'
-  if (last && doc.includes(last)) return 'ambiguous'
+  if (first && last && docParts.includes(last) && docParts.includes(first)) return 'match'
+  if (last && docParts.includes(last)) return 'ambiguous'
   if (explicit && doc === explicit) return 'match'
   return 'mismatch'
 }
@@ -91,6 +91,7 @@ export interface CalculationOutput {
   printedGpas: GpaPrintedCandidate[]
   results: GpaScopeResult[]
   issues: GpaDocumentIssue[]
+  coverageYears: number
   identity: { studentName?: string, schoolName?: string, gradeLevel?: string, documentType?: string, legible?: boolean }
   nameCheck: 'match' | 'ambiguous' | 'mismatch' | 'missing'
 }
@@ -133,10 +134,18 @@ export function calculateGpaDocument(input: CalculationInput): CalculationOutput
   const docLevels = new Set(input.extractions.map(e => parseDocGradeLevel(e.extraction.gradeLevel)).filter((g): g is number => g != null))
   const sharedGradeLevel = docLevels.size === 1 ? [...docLevels][0] : undefined
 
-  const nameCheck = matchStudentName(studentName, input.applicant)
-  if (nameCheck === 'missing') issues.push(issue('NAME_MISSING', 'blocking', 'identity', 'No student name was visible on the documents'))
-  if (nameCheck === 'ambiguous') issues.push(issue('NAME_AMBIGUOUS', 'blocking', 'identity', `Document name "${studentName}" only partially matches the applicant`))
-  if (nameCheck === 'mismatch') issues.push(issue('NAME_MISMATCH', 'blocking', 'identity', `Document name "${studentName}" does not match the applicant`))
+  const applicantKnown = Boolean(normalizePersonName(input.applicant.fullName) || (normalizePersonName(input.applicant.firstName) && normalizePersonName(input.applicant.lastName)))
+  const checks = input.extractions.filter(e => e.extraction.studentName?.trim()).map(e => ({ fileId: e.fileId, check: matchStudentName(e.extraction.studentName, input.applicant) }))
+  const nameCheck = !applicantKnown || !checks.length ? 'missing' : checks.some(c => c.check === 'mismatch') ? 'mismatch' : checks.some(c => c.check !== 'match') ? 'ambiguous' : 'match'
+  if (!applicantKnown) issues.push(issue('APPLICANT_NAME_UNKNOWN', 'warning', 'identity', 'Applicant identity is unavailable for comparison'))
+  else if (!checks.length) issues.push(issue('NAME_MISSING', 'blocking', 'identity', 'No student name was visible on the documents'))
+  for (const check of checks) {
+    if (check.check === 'ambiguous') issues.push(issue('NAME_AMBIGUOUS', 'warning', 'identity', 'Document name only partially matches the applicant', { fileId: check.fileId }))
+    if (check.check === 'mismatch') issues.push(issue('NAME_MISMATCH', 'blocking', 'identity', 'Document name does not match the applicant', { fileId: check.fileId }))
+  }
+  if (checks.length && input.extractions.some(e => !e.extraction.studentName?.trim() && (!sharedSchoolYear || !sharedGradeLevel))) {
+    issues.push(issue('PAGE_IDENTITY_UNCERTAIN', 'warning', 'identity', 'A headerless upload cannot be confidently linked to the named document'))
+  }
   if (!schoolName) issues.push(issue('SCHOOL_NAME_MISSING', 'blocking', 'identity', 'No school name was visible on the documents'))
   if (!gradeLevel) issues.push(issue('GRADE_LEVEL_MISSING', 'blocking', 'identity', 'No grade level was visible on the documents'))
 
@@ -323,29 +332,35 @@ export function calculateGpaDocument(input: CalculationInput): CalculationOutput
     issues.push(issue('COURSE_AMBIGUOUS', 'warning', 'classification', `Course "${course.name}" is not mapped to a core area or approved non-core subject`, { fileId: course.fileId, scope: 'core' }))
   }
 
-  // Coverage: group core rows by period; a period counts when it includes the
-  // required number of distinct core areas; years = sum of period weights.
-  const periods = new Map<string, { weight: number, areas: Set<CoreArea>, schoolYear?: string }>()
+  // Coverage uses distinct twelfths of each school year, independently of grade conversion.
+  // Overlapping annual, semester, trimester, and quarter evidence counts only once.
+  const periods = new Map<string, Set<CoreArea>>()
   for (const course of courses) {
-    if (!course.includeCore || course.duplicate || !course.coreArea) continue
-    const key = `${course.schoolYear || 'unknown'}|${course.term}|${course.termLabel || ''}`
-    const period = periods.get(key) || { weight: TERM_WEIGHTS[course.term || 'other'], areas: new Set<CoreArea>(), schoolYear: course.schoolYear }
-    period.areas.add(course.coreArea)
-    periods.set(key, period)
+    if (course.duplicate || !course.coreArea || (!course.gradeRaw && !course.gradeLetter && course.gradePoints == null)) continue
+    const slots = coverageSlots(course)
+    if (!course.schoolYear || !/^20\d{2}-\d{2}$/.test(course.schoolYear) || !slots) {
+      issues.push(issue('COVERAGE_UNCERTAIN', 'warning', 'coverage', 'A course has an unresolved school year or period', { fileId: course.fileId }))
+      continue
+    }
+    for (const slot of slots) {
+      const key = `${course.schoolYear}|${slot}`
+      const areas = periods.get(key) || new Set<CoreArea>()
+      areas.add(course.coreArea)
+      periods.set(key, areas)
+    }
   }
   let coverageYears = 0
   const coveredSchoolYears = new Set<string>()
-  const partialPeriods: string[] = []
-  for (const [key, period] of periods) {
-    if (period.areas.size >= input.policy.coreAreasRequiredPerPeriod) {
-      coverageYears += period.weight
-      if (period.schoolYear) coveredSchoolYears.add(period.schoolYear)
-    } else {
-      partialPeriods.push(key)
-    }
+  let partialPeriods = 0
+  for (const [key, areas] of periods) {
+    if (areas.size >= input.policy.coreAreasRequiredPerPeriod) {
+      coverageYears += 1 / 12
+      coveredSchoolYears.add(key.split('|')[0]!)
+    } else partialPeriods++
   }
-  if (partialPeriods.length) {
-    issues.push(issue('PERIOD_INCOMPLETE_CORE', 'warning', 'coverage', `${partialPeriods.length} period(s) lack all ${input.policy.coreAreasRequiredPerPeriod} core areas: ${partialPeriods.slice(0, 4).join('; ')}`))
+  coverageYears = Math.round(coverageYears * 12) / 12
+  if (partialPeriods) {
+    issues.push(issue('PERIOD_INCOMPLETE_CORE', 'warning', 'coverage', 'Some periods lack the configured core subject coverage'))
   }
   for (const year of input.policy.requiredSchoolYears) {
     if (!coveredSchoolYears.has(year)) {
@@ -389,20 +404,28 @@ export function calculateGpaDocument(input: CalculationInput): CalculationOutput
     results,
     issues,
     identity: { studentName, schoolName, gradeLevel, documentType: [...documentTypes].join(','), legible: !anyIllegible },
-    nameCheck
+    nameCheck,
+    coverageYears
   }
 }
 
-/** Whether a run can be auto-accepted under the policy. */
-export function canAutoAccept(output: CalculationOutput, policy: GpaDocumentsPolicy): boolean {
-  if (!policy.autoAccept) return false
-  const core = output.results.find(r => r.scope === 'core')
-  if (!core?.complete || core.value == null) return false
-  return !output.issues.some(i => i.severity === 'blocking' || i.severity === 'warning')
+export function assessGpaDocuments(output: CalculationOutput, policy: GpaDocumentsPolicy, issues = output.issues): import('../models/GpaDocumentRun').DocumentAssessment {
+  const uncertain = new Set(['APPLICANT_NAME_UNKNOWN', 'NAME_AMBIGUOUS', 'PAGE_IDENTITY_UNCERTAIN', 'COVERAGE_UNCERTAIN', 'COURSE_AMBIGUOUS', 'GRADE_LEVEL_MISSING', 'SCHOOL_NAME_MISSING'])
+  const deficiency = new Set(['NAME_MISSING', 'NAME_MISMATCH', 'DOCUMENT_ILLEGIBLE', 'PROGRESS_REPORT', 'COVERAGE_INSUFFICIENT', 'SCHOOL_YEAR_MISSING', 'CURRENT_YEAR_MISSING'])
+  const technical = issues.some(i => (['download', 'discovery', 'validation'].includes(i.stage) && i.severity !== 'info') || i.retryable || i.code === 'EXTRACTION_ERROR' || /EXCEEDED|UNSUPPORTED/.test(i.code))
+  const clearDeficiency = issues.some(i => ['NAME_MISSING', 'NAME_MISMATCH', 'DOCUMENT_ILLEGIBLE', 'PROGRESS_REPORT'].includes(i.code))
+  const ambiguous = issues.some(i => uncertain.has(i.code)) || output.courses.length === 0
+  const outcome = technical ? 'needs_review' : clearDeficiency ? 'likely_incomplete' : ambiguous ? 'needs_review' : issues.some(i => deficiency.has(i.code)) ? 'likely_incomplete' : 'appears_complete'
+  return { outcome, reasons: [...new Set(issues.filter(i => uncertain.has(i.code) || deficiency.has(i.code) || i.severity === 'blocking' || i.retryable).map(i => i.code))], coverageYears: output.coverageYears, requiredCoverageYears: policy.requiredCoverageYears }
 }
 
-/** Multiplier applied when staff accepts a partial (incomplete-coverage) result. */
-export function partialAcceptanceMultiplier(output: CalculationOutput, policy: GpaDocumentsPolicy): number {
-  const core = output.results.find(r => r.scope === 'core')
-  return partialFilesMultiplier(core?.coverageYears ?? 0, policy)
+function coverageSlots(course: GpaCourseRow): number[] | undefined {
+  if (course.term === 'annual') return Array.from({ length: 12 }, (_, i) => i)
+  const label = (course.termLabel || '').trim().toLowerCase()
+  const count = course.term === 'quarter' ? 4 : course.term === 'semester' ? 2 : course.term === 'trimester' ? 3 : 0
+  if (!count) return undefined
+  const match = label.match(/(?:q(?:uarter|tr)?|s(?:emester)?|t(?:rimester)?|mp|marking\s*period|m)\s*([1-4])[a-z]?\b/) || label.match(/\b([1-4])(?:st|nd|rd|th)?\b/)
+  const n = match ? Number(match[1]) : course.term === 'semester' && label === 'fall' ? 1 : course.term === 'semester' && label === 'spring' ? 2 : 0
+  if (!n || n > count) return undefined
+  return Array.from({ length: 12 / count }, (_, i) => (n - 1) * (12 / count) + i)
 }

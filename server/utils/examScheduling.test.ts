@@ -5,6 +5,7 @@ import {
   resolveExamReviews,
   classifySpecialGroup,
   detectSessions,
+  examSeasonYear,
   examSessionForSubmission,
   examSessionTokens,
   formatSessionDateLong,
@@ -25,7 +26,8 @@ const labels: LabelInfo[] = [
   { externalId: 'exam-a', name: 'Exam - A' },
   { externalId: 'exam-d', name: 'Exam - D' },
   { externalId: 'green', name: '00-Green' },
-  { externalId: 'blue', name: '00-Blue' }
+  { externalId: 'blue', name: '00-Blue' },
+  { externalId: 'resched', name: '00-Reschedule Exam' }
 ]
 
 const baseConfig = () => normalizeExamSchedulingConfig({
@@ -166,9 +168,9 @@ describe('assignGroups', () => {
 
   it('balances above the minimum so different mins stay offset', () => {
     const config = baseConfig()
-    for (const key of Object.keys(config.groups)) config.groups[key] = { min: 0, max: 0 }
-    config.groups['A-green'] = { min: 2, max: 10 }
-    config.groups['A-blue'] = { min: 4, max: 10 }
+    for (const key of Object.keys(config.groups.king)) config.groups.king[key] = { min: 0, max: 0 }
+    config.groups.king['A-green'] = { min: 2, max: 10 }
+    config.groups.king['A-blue'] = { min: 4, max: 10 }
     const submissions = Array.from({ length: 10 }, (_, i) => sub(`s${i}`))
     const result = run(submissions, config)
     expect(result.groups['A-green']!.length + result.groups['A-blue']!.length).toBe(10)
@@ -178,11 +180,41 @@ describe('assignGroups', () => {
 
   it('overflows to Exam H when all groups are at max', () => {
     const config = baseConfig()
-    for (const key of Object.keys(config.groups)) config.groups[key] = { min: 0, max: 1 }
+    for (const key of Object.keys(config.groups.king)) config.groups.king[key] = { min: 0, max: 1 }
     const submissions = Array.from({ length: 15 }, (_, i) => sub(`s${i}`))
     const result = run(submissions, config)
     expect(result.groups.H!.length).toBe(15 - 10)
     expect(result.diagnostics.some(d => d.includes('overflowed'))).toBe(true)
+  })
+
+  it('sends rescheduled submissions to Exam G up to its max, then Exam H', () => {
+    const config = baseConfig()
+    config.groups.king.G = { min: 0, max: 2 }
+    const submissions = [1, 2, 3].map(i => sub(`r${i}`, { labelIds: ['hspt-jan', 'resched'] }))
+    const result = run(submissions, config)
+    expect(result.groups.G).toEqual(['r1', 'r2'])
+    expect(result.groups.H).toEqual(['r3'])
+    expect(result.diagnostics.some(d => d.includes('rescheduled'))).toBe(true)
+    for (const id of ['r1', 'r2', 'r3']) expect(result.members[id]!.rescheduled).toBe(true)
+  })
+
+  it('lets special-group classification win over the reschedule label', () => {
+    const mll = sub('mll', { labelIds: ['hspt-jan', 'mll', 'resched'] })
+    const result = run([mll])
+    expect(result.groups.MLL).toEqual(['mll'])
+    expect(result.groups.G).toEqual([])
+  })
+
+  it('still blocks rescheduled submissions on a missing required Completion form', () => {
+    const blocked = sub('blocked', {
+      applicationId: 'app',
+      labelIds: ['hspt-jan', 'iep', 'resched'],
+      reviewCompletion: [{ stageId: 'completion', name: 'IEP/ 504 Completion', required: true, complete: true }]
+    })
+    const stages = [{ applicationId: 'app', stageId: 'completion', name: 'IEP/ 504 Completion' }]
+    const result = assignGroups({ submissions: [blocked], labels, reviewsBySubmission: new Map(), sessionLabelId: 'hspt-jan', config: baseConfig(), stages })
+    expect(result.unassignedIds).toEqual(['blocked'])
+    expect(result.groups.G).toEqual([])
   })
 
   it('excludes withdrawn submissions', () => {
@@ -302,6 +334,25 @@ describe('resolveSessionDate', () => {
   it('returns null for unparseable names', () => {
     expect(resolveSessionDate('HSPT Session A', now)).toBeNull()
   })
+
+  it('anchors Jul–Dec months to the season year even when the date has passed', () => {
+    const date = resolveSessionDate('HSPT Nov 21', new Date('2026-12-01T12:00:00-05:00'), 2026)!
+    expect([date.getFullYear(), date.getMonth(), date.getDate()]).toEqual([2026, 10, 21])
+  })
+
+  it('anchors Jan–Jun months to the year after the season year', () => {
+    const date = resolveSessionDate('HSPT Jan 10', new Date('2026-12-01T12:00:00-05:00'), 2026)!
+    expect([date.getFullYear(), date.getMonth(), date.getDate()]).toEqual([2027, 0, 10])
+  })
+
+  it('maps academic-year cycle labels to the preceding fall exam season', () => {
+    // Cycle "2027-2028" enrolls students in fall 2027; exams run Nov 2026–spring 2027.
+    expect(examSeasonYear('2027-2028')).toBe(2026)
+    expect(examSeasonYear('2026-2027')).toBe(2025)
+    expect(examSeasonYear('2026')).toBe(2025)
+    expect(examSeasonYear(undefined)).toBeUndefined()
+    expect(examSeasonYear('')).toBeUndefined()
+  })
 })
 
 describe('examSessionTokens / examSessionForSubmission', () => {
@@ -348,5 +399,84 @@ describe('examSessionTokens / examSessionForSubmission', () => {
     expect(examSessionForSubmission('s1', config)?.label).toBe('Exam - B')
     expect(examSessionForSubmission('s2', config)?.label).toBe('00-Red')
     expect(examSessionForSubmission('nope', config)).toBeUndefined()
+  })
+
+  it('resolves Mumford schedules via the stored location', () => {
+    const mumfordConfig = normalizeExamSchedulingConfig({
+      schedules: {
+        'hspt-jan': { sessionLabelId: 'hspt-jan', sessionName: 'HSPT Jan 10', generatedAt: 'x', location: 'mumford', assignments: { s1: 'B' } }
+      }
+    })
+    expect(examSessionForSubmission('s1', mumfordConfig)).toMatchObject({
+      label: 'Exam - B', arrivalTime: '4:50 p.m.', entrance: 'Main Entrance'
+    })
+    expect(examSessionForSubmission('s1', mumfordConfig)?.location).toContain('Mumford High School')
+  })
+})
+
+describe('Mumford location', () => {
+  const mumfordConfig = () => normalizeExamSchedulingConfig({
+    iep504LabelIds: ['iep', '504'],
+    mllLabelId: 'mll',
+    groups: {
+      mumford: {
+        A: { min: 0, max: 3 },
+        B: { min: 0, max: 3 },
+        C: { min: 0, max: 3 },
+        D: { min: 0, max: 3 },
+        E: { min: 0, max: 2 }
+      }
+    }
+  })
+  const runMumford = (submissions: SchedulableSubmission[], config = mumfordConfig(), reviews = new Map()) =>
+    assignGroups({ submissions, labels, reviewsBySubmission: reviews, sessionLabelId: 'hspt-jan', config, location: 'mumford', random: () => 0.5 })
+
+  it('treats legacy flat group bounds as King bounds', () => {
+    const config = mumfordConfig()
+    expect(config.groups.king['A-green']).toMatchObject({ min: 50, max: 70 })
+    expect(config.groups.mumford.A).toMatchObject({ min: 0, max: 3 })
+    const legacy = normalizeExamSchedulingConfig({ groups: { D: { min: 5, max: 9 } } })
+    expect(legacy.groups.king.D).toMatchObject({ min: 5, max: 9 })
+    expect(legacy.groups.mumford.D).toMatchObject({ min: 60, max: 80 })
+  })
+
+  it('pre-assigns letter-only labels directly without a color split', () => {
+    const result = runMumford([sub('keep', { labelIds: ['hspt-jan', 'exam-a'] })])
+    expect(result.groups.A).toEqual(['keep'])
+    expect(result.diagnostics.some(d => d.includes('no 00-Green/00-Blue'))).toBe(false)
+  })
+
+  it('keeps special groups and emits Mumford tokens', () => {
+    const mll = sub('mll', { labelIds: ['hspt-jan', 'mll'] })
+    const result = runMumford([mll])
+    expect(result.groups.MLL).toEqual(['mll'])
+    const tokens = examSessionTokens('C', 'HSPT Jan 10', mumfordConfig(), undefined, undefined, 'mumford')
+    expect(tokens).toMatchObject({ label: 'Exam - C', arrivalTime: '5:10 p.m.', entrance: 'Main Entrance' })
+    expect(tokens.location).toContain('Mumford High School')
+  })
+
+  it('sends all rescheduled submissions to Exam F, the last session of the day', () => {
+    const submissions = [1, 2, 3].map(i => sub(`r${i}`, { labelIds: ['hspt-jan', 'resched'] }))
+    const result = runMumford(submissions)
+    expect(result.groups.F).toEqual(['r1', 'r2', 'r3'])
+    expect(result.groups.E).toEqual([])
+  })
+
+  it('never schedules reschedules earlier than the general pool', () => {
+    const submissions = [
+      ...Array.from({ length: 20 }, (_, i) => sub(`s${i}`)),
+      sub('resched', { labelIds: ['hspt-jan', 'resched'] })
+    ]
+    const result = runMumford(submissions)
+    expect(result.groups.F).toContain('resched')
+    expect(result.groups.E).not.toContain('resched')
+  })
+
+  it('overflows the general pool to Exam F', () => {
+    const submissions = Array.from({ length: 20 }, (_, i) => sub(`s${i}`))
+    const result = runMumford(submissions)
+    for (const key of ['A', 'B', 'C', 'D']) expect(result.groups[key]!.length).toBe(3)
+    expect(result.groups.E!.length).toBe(2)
+    expect(result.groups.F!.length).toBe(20 - 14)
   })
 })

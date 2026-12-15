@@ -14,7 +14,7 @@ import {
   type GpaTableBand,
   type MultiplierMap
 } from './gpaScoring'
-import { resolveGpa, type RoutingReview } from './routingEvaluator'
+import { isConflictOfInterestReview, resolveGpa, type RoutingReview } from './routingEvaluator'
 import { selectDpscdSnapshot } from './dpscdSnapshots'
 import { isWithdrawnSubmission } from './submissionStatus'
 import { resolveSubmissionRound, type CycleRoundInput } from './cycleRounds'
@@ -50,6 +50,8 @@ export interface InternalFieldMapping {
 
 export interface InternalFormConfig {
   formId?: string
+  /** Set false to compile scores without writing this internal form. Defaults to enabled when a formId is configured. */
+  enabled?: boolean
   /** Submittable formFieldId → source mapping. */
   fields?: Record<string, InternalFieldMapping>
 }
@@ -68,6 +70,8 @@ export interface ScoringConfig {
   gpaStatusLabels?: Record<string, string>
   /** Stage names whose completed RequirementsSatisfied=Yes reviews grant the GPA bonus. */
   gpaBonusReviewStages?: string[]
+  /** Which GPA ingestion writes to this application's submissions (default 'dpscd_api'). */
+  gpaImportSource?: 'dpscd_api' | 'hs_upload'
 }
 
 const ALL_COMPONENTS: ScoreComponent[] = ['gpa', 'exam', 'essay', 'dpscdBonus', 'marygroveBonus']
@@ -105,9 +109,11 @@ export function normalizeScoringConfig(raw: unknown): ScoringConfig {
     ...(internalForm
       ? { internalForm: {
           formId: typeof internalForm.formId === 'string' ? internalForm.formId : undefined,
+          enabled: internalForm.enabled !== false,
           fields: (internalForm.fields && typeof internalForm.fields === 'object' ? internalForm.fields : {}) as Record<string, InternalFieldMapping>
         } }
-      : {})
+      : {}),
+    gpaImportSource: config.gpaImportSource === 'hs_upload' ? 'hs_upload' : 'dpscd_api'
   }
 }
 
@@ -221,6 +227,7 @@ export async function compileApplicationScores(input: CompileInputs): Promise<Co
   const stageNames = new Map<string, string>()
   for (const stage of essayStages) stageNames.set(stage.stageId, stage.name)
   for (const review of reviews) {
+    if (isConflictOfInterestReview(review)) continue
     const raw = rawReviewsBySubmission.get(review.submissionId) || []
     raw.push(review)
     rawReviewsBySubmission.set(review.submissionId, raw)
@@ -267,7 +274,7 @@ export async function compileApplicationScores(input: CompileInputs): Promise<Co
     const submissionReviews = reviewsBySubmission.get(submission.submissionId) || []
     const storedGpa = gpaBySubmission.get(submission.submissionId)
     const gpaRecord = storedGpa ? { ...storedGpa, dpscd: selectDpscdSnapshot(storedGpa.dpscd, submission, rounds) } : undefined
-    const mustResolve = Boolean(gpaRecord?.dpscd?.snapshots) || (typeof gpaRecord?.dpscd?.quartersAvailable === 'number' && gpaRecord.dpscd.quartersAvailable < 6)
+    const mustResolve = String(gpaRecord?.resolvedSource) === 'files' || Boolean(gpaRecord?.dpscd?.snapshots) || (typeof gpaRecord?.dpscd?.quartersAvailable === 'number' && gpaRecord.dpscd.quartersAvailable < 6)
     const resolved = mustResolve
       ? resolveGpa({
           submission: { submissionId: submission.submissionId, mappedFields: submission.mappedFields || {}, isMapped: submission.isMapped === true },
@@ -289,7 +296,7 @@ export async function compileApplicationScores(input: CompileInputs): Promise<Co
           hasResolvedGpa: gpaRecorded,
           semesters: partialReview?.mappedData?.Semesters,
           quartersAvailable: gpaRecord?.dpscd?.quartersAvailable,
-          filesMultiplier: gpaRecord?.files?.multiplier
+          dpscdImportSource: gpaRecord?.dpscd?.importSource
         }, config.multiplierMap)
       : 0
     const gpaBonusEligible = has('gpa') && deriveGpaBonusEligible({ reviews: submissionReviews, gpa: gpaRecord, stageNames: config.gpaBonusReviewStages })

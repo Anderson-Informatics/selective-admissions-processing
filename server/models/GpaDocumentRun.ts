@@ -1,6 +1,14 @@
 import mongoose, { Schema } from 'mongoose'
 
-export type GpaDocumentRunState = 'processing' | 'proposed' | 'accepted' | 'rejected' | 'needs_review' | 'stale' | 'error'
+export type GpaDocumentRunState = 'processing' | 'analyzed' | 'proposed' | 'accepted' | 'rejected' | 'needs_review' | 'stale' | 'error'
+export type GpaDocumentAssessment = 'likely_incomplete' | 'appears_complete' | 'needs_review'
+
+export interface DocumentAssessment {
+  outcome: GpaDocumentAssessment
+  reasons: string[]
+  coverageYears: number
+  requiredCoverageYears: number
+}
 
 export interface GpaDocumentIssue {
   code: string
@@ -80,6 +88,7 @@ export interface GpaDocumentRun {
   submissionIdInt?: number
   applicationId?: string
   state: GpaDocumentRunState
+  assessment?: DocumentAssessment
   revision: number
   files: GpaDocumentFileRef[]
   issues: GpaDocumentIssue[]
@@ -97,7 +106,7 @@ export interface GpaDocumentRun {
   courses: GpaCourseRow[]
   results: GpaScopeResult[]
   decisions: {
-    action: 'accept' | 'reject' | 'correct' | 'retry'
+    action: 'accept' | 'reject' | 'correct' | 'retry' | 'note'
     actor: string
     rationale?: string
     at: Date
@@ -151,7 +160,13 @@ const gpaDocumentRunSchema = new Schema<GpaDocumentRun>({
   submissionId: { type: String, required: true },
   submissionIdInt: { type: Number, index: true, sparse: true },
   applicationId: String,
-  state: { type: String, enum: ['processing', 'proposed', 'accepted', 'rejected', 'needs_review', 'stale', 'error'], required: true, index: true },
+  state: { type: String, enum: ['processing', 'analyzed', 'proposed', 'accepted', 'rejected', 'needs_review', 'stale', 'error'], required: true, index: true },
+  assessment: {
+    outcome: { type: String, enum: ['likely_incomplete', 'appears_complete', 'needs_review'] },
+    reasons: [String],
+    coverageYears: Number,
+    requiredCoverageYears: Number
+  },
   revision: { type: Number, default: 1 },
   files: [{
     entryId: String,
@@ -197,7 +212,7 @@ const gpaDocumentRunSchema = new Schema<GpaDocumentRun>({
     _id: false
   }],
   decisions: [{
-    action: { type: String, enum: ['accept', 'reject', 'correct', 'retry'] },
+    action: { type: String, enum: ['accept', 'reject', 'correct', 'retry', 'note'] },
     actor: String,
     rationale: String,
     at: { type: Date, default: () => new Date() },

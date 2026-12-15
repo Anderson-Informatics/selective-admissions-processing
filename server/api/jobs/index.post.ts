@@ -59,6 +59,16 @@ export default defineEventHandler(async (event) => {
     body.payload = { applicationId: payload.applicationId, dryRun: payload.dryRun === true }
   }
 
+  if (body.type === 'score_compilation') {
+    const payload = body.payload || {}
+    if ((payload.applicationId != null && typeof payload.applicationId !== 'string')
+      || (payload.dryRun != null && typeof payload.dryRun !== 'boolean')
+      || (payload.skipInternalFormSync != null && typeof payload.skipInternalFormSync !== 'boolean')) {
+      throw createError({ statusCode: 400, statusMessage: 'Invalid score compilation scope, dry-run, or internal form sync setting' })
+    }
+    body.payload = { applicationId: payload.applicationId, dryRun: payload.dryRun === true, skipInternalFormSync: payload.skipInternalFormSync === true }
+  }
+
   if (ESSAY_JOB_TYPES.includes(body.type)) {
     const active = await hasConflictingJob(body.type, body.cycleId)
     if (active) {

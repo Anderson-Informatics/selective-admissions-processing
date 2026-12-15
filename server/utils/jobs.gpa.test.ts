@@ -6,6 +6,9 @@ import { syncGpaBonusLabel } from './gpaBonusLabelSync'
 import { clearWithdrawnStatusLabels } from './withdrawnStatusLabels'
 import { refreshReviewCompletion } from './reviewCompletionRefresh'
 import { runJob } from './jobs'
+import { processGpaDocumentsForSubmission } from './gpaDocumentRun'
+
+vi.mock('./gpaDocumentRun', () => ({ processGpaDocumentsForSubmission: vi.fn() }))
 
 vi.mock('./gpa', () => ({ importDpscdGpaRecords: vi.fn(), commitOptInGpaUpload: vi.fn(), previewOptInGpaUpload: vi.fn() }))
 vi.mock('./gpaStatusLabels', () => ({ syncGpaStatusLabels: vi.fn() }))
@@ -23,6 +26,19 @@ beforeEach(() => {
   vi.mocked(syncGpaStatusLabels).mockResolvedValue({ dryRun: false, applications: 1, applicationsSkipped: 0, applicationsFailed: 0, submissions: 1, labelsAdded: 1, labelsRemoved: 0, unchanged: 0, skipped: 0, failures: [] })
   vi.mocked(syncGpaBonusLabel).mockResolvedValue({ dryRun: false, labelResolved: true, submissions: 1, eligible: 1, labelsAdded: 1, labelsRemoved: 0, unchanged: 0, failures: [] })
   vi.mocked(clearWithdrawnStatusLabels).mockResolvedValue({ dryRun: false, submissions: 0, managedLabels: 0, labelsRemoved: 0, unchanged: 0, failures: [] })
+})
+
+describe('advisory document jobs', () => {
+  it('never queues completion refresh or synchronizes labels', async () => {
+    vi.clearAllMocks()
+    vi.mocked(processGpaDocumentsForSubmission).mockResolvedValue({ submissionId: 's', state: 'analyzed', assessment: 'appears_complete', issues: 0, coreGpa: 4 })
+    await runJob({ _id: 'doc-job', type: 'gpa_documents_process', cycleId: 'c', payload: { submissionIds: ['s'] } } as never)
+    expect(processGpaDocumentsForSubmission).toHaveBeenCalledOnce()
+    expect(JobModel.create).not.toHaveBeenCalled()
+    expect(refreshReviewCompletion).not.toHaveBeenCalled()
+    expect(syncGpaStatusLabels).not.toHaveBeenCalled()
+    expect(syncGpaBonusLabel).not.toHaveBeenCalled()
+  })
 })
 
 describe('DPSCD import jobs', () => {

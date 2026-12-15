@@ -241,71 +241,73 @@ const inviteColumns: TableColumn<PendingInvite>[] = [
           </h2>
         </template>
 
-        <UTable
-          :data="users"
-          :columns="columns"
-          :loading="status === 'pending'"
-        >
-          <template #role-cell="{ row }">
-            <UBadge
-              :label="row.original.role === 'site_admin' ? 'Site admin' : 'Central office admin'"
-              :color="row.original.role === 'site_admin' ? 'primary' : 'neutral'"
-              variant="subtle"
-            />
-          </template>
+        <HorizontalScroll>
+          <UTable
+            :data="users"
+            :columns="columns"
+            :loading="status === 'pending'"
+          >
+            <template #role-cell="{ row }">
+              <UBadge
+                :label="row.original.role === 'site_admin' ? 'Site admin' : 'Central office admin'"
+                :color="row.original.role === 'site_admin' ? 'primary' : 'neutral'"
+                variant="subtle"
+              />
+            </template>
 
-          <template #status-cell="{ row }">
-            <UBadge
-              :label="row.original.status"
-              :color="row.original.status === 'active' ? 'success' : 'error'"
-              variant="subtle"
-            />
-          </template>
+            <template #status-cell="{ row }">
+              <UBadge
+                :label="row.original.status"
+                :color="row.original.status === 'active' ? 'success' : 'error'"
+                variant="subtle"
+              />
+            </template>
 
-          <template #flags-cell="{ row }">
-            <UBadge
-              v-if="row.original.passwordResetRequestedAt"
-              label="Reset requested"
-              color="warning"
-              variant="subtle"
-            />
-          </template>
+            <template #flags-cell="{ row }">
+              <UBadge
+                v-if="row.original.passwordResetRequestedAt"
+                label="Reset requested"
+                color="warning"
+                variant="subtle"
+              />
+            </template>
 
-          <template #lastLoginAt-cell="{ row }">
-            {{ formatDate(row.original.lastLoginAt) }}
-          </template>
+            <template #lastLoginAt-cell="{ row }">
+              {{ formatDate(row.original.lastLoginAt) }}
+            </template>
 
-          <template #actions-cell="{ row }">
-            <div class="flex gap-1">
-              <UTooltip text="Generate password reset link">
-                <UButton
-                  icon="i-lucide-key-round"
-                  color="neutral"
-                  variant="ghost"
-                  :loading="resetLoading === row.original._id"
-                  @click="generateResetLink(row.original)"
-                />
-              </UTooltip>
-              <UTooltip text="Toggle role">
-                <UButton
-                  icon="i-lucide-shield"
-                  color="neutral"
-                  variant="ghost"
-                  :disabled="row.original.email === auth.user.value?.email"
-                  @click="toggleRole(row.original)"
-                />
-              </UTooltip>
-              <UTooltip :text="row.original.status === 'active' ? 'Disable account' : 'Enable account'">
-                <UButton
-                  :icon="row.original.status === 'active' ? 'i-lucide-ban' : 'i-lucide-check'"
-                  :color="row.original.status === 'active' ? 'error' : 'success'"
-                  variant="ghost"
-                  @click="toggleStatus(row.original)"
-                />
-              </UTooltip>
-            </div>
-          </template>
-        </UTable>
+            <template #actions-cell="{ row }">
+              <div class="flex gap-1">
+                <UTooltip text="Generate password reset link">
+                  <UButton
+                    icon="i-lucide-key-round"
+                    color="neutral"
+                    variant="ghost"
+                    :loading="resetLoading === row.original._id"
+                    @click="generateResetLink(row.original)"
+                  />
+                </UTooltip>
+                <UTooltip text="Toggle role">
+                  <UButton
+                    icon="i-lucide-shield"
+                    color="neutral"
+                    variant="ghost"
+                    :disabled="row.original.email === auth.user.value?.email"
+                    @click="toggleRole(row.original)"
+                  />
+                </UTooltip>
+                <UTooltip :text="row.original.status === 'active' ? 'Disable account' : 'Enable account'">
+                  <UButton
+                    :icon="row.original.status === 'active' ? 'i-lucide-ban' : 'i-lucide-check'"
+                    :color="row.original.status === 'active' ? 'error' : 'success'"
+                    variant="ghost"
+                    @click="toggleStatus(row.original)"
+                  />
+                </UTooltip>
+              </div>
+            </template>
+          </UTable>
+        </HorizontalScroll>
 
         <div
           v-if="resetLink && resetLinkFor"
@@ -338,32 +340,34 @@ const inviteColumns: TableColumn<PendingInvite>[] = [
           </h2>
         </template>
 
-        <UTable
-          :data="invites"
-          :columns="inviteColumns"
-        >
-          <template #role-cell="{ row }">
-            <UBadge
-              :label="row.original.role === 'site_admin' ? 'Site admin' : 'Central office admin'"
-              :color="row.original.role === 'site_admin' ? 'primary' : 'neutral'"
-              variant="subtle"
-            />
-          </template>
+        <HorizontalScroll>
+          <UTable
+            :data="invites"
+            :columns="inviteColumns"
+          >
+            <template #role-cell="{ row }">
+              <UBadge
+                :label="row.original.role === 'site_admin' ? 'Site admin' : 'Central office admin'"
+                :color="row.original.role === 'site_admin' ? 'primary' : 'neutral'"
+                variant="subtle"
+              />
+            </template>
 
-          <template #expiresAt-cell="{ row }">
-            {{ formatDate(row.original.expiresAt) }}
-          </template>
+            <template #expiresAt-cell="{ row }">
+              {{ formatDate(row.original.expiresAt) }}
+            </template>
 
-          <template #actions-cell="{ row }">
-            <UButton
-              icon="i-lucide-trash-2"
-              color="error"
-              variant="ghost"
-              aria-label="Revoke"
-              @click="revokeInvite(row.original)"
-            />
-          </template>
-        </UTable>
+            <template #actions-cell="{ row }">
+              <UButton
+                icon="i-lucide-trash-2"
+                color="error"
+                variant="ghost"
+                aria-label="Revoke"
+                @click="revokeInvite(row.original)"
+              />
+            </template>
+          </UTable>
+        </HorizontalScroll>
       </UCard>
     </div>
   </UContainer>

@@ -52,6 +52,7 @@ const selectedCycleId = ref('')
 const selectedApplicationId = ref('entire-cycle')
 const refreshDryRun = ref(false)
 const refreshBatchSize = ref(250)
+const scoreSkipInternalFormSync = ref(false)
 const cycleItems = computed<SelectItem[]>(() =>
   (cycles.value || []).map(cycle => ({ label: `${cycle.year} — ${cycle.name}`, value: cycle._id }))
 )
@@ -338,14 +339,21 @@ watch(() => route.query.jobId, async (id) => {
       </p>
     </div>
 
-    <div class="flex flex-wrap gap-2 mb-6">
+    <div class="flex flex-wrap items-center gap-2 mb-6">
       <UButton
         v-for="option in jobOptions"
         :key="option.value"
         :label="option.label"
         :loading="starting"
         :disabled="!selectedCycleId"
-        @click="runJob(option.value)"
+        @click="runJob(option.value, option.value === 'score_compilation' ? {
+          applicationId: selectedApplicationId === 'entire-cycle' ? undefined : selectedApplicationId,
+          skipInternalFormSync: scoreSkipInternalFormSync
+        } : {})"
+      />
+      <UCheckbox
+        v-model="scoreSkipInternalFormSync"
+        label="Score compilation: skip internal form write-back"
       />
     </div>
 
@@ -356,74 +364,75 @@ watch(() => route.query.jobId, async (id) => {
       Loading jobs...
     </div>
 
-    <UTable
-      v-else
-      :data="jobs || []"
-      :columns="columns"
-      :get-row-id="(row: Job) => row._id"
-    >
-      <template #type-cell="{ row }">
-        <div>{{ row.original.type }}</div>
-        <NuxtLink
-          v-if="row.original.scheduleRunId"
-          to="/jobs/scheduler"
-          class="text-xs text-primary"
-        >Scheduled chain</NuxtLink>
-      </template>
+    <HorizontalScroll v-else>
+      <UTable
+        :data="jobs || []"
+        :columns="columns"
+        :get-row-id="(row: Job) => row._id"
+      >
+        <template #type-cell="{ row }">
+          <div>{{ row.original.type }}</div>
+          <NuxtLink
+            v-if="row.original.scheduleRunId"
+            to="/jobs/scheduler"
+            class="text-xs text-primary"
+          >Scheduled chain</NuxtLink>
+        </template>
 
-      <template #status-cell="{ row }">
-        <UBadge
-          :label="row.original.status"
-          :color="statusColor(row.original.status)"
-          variant="subtle"
-        />
-      </template>
-
-      <template #progress-cell="{ row }">
-        <div
-          v-if="row.original.progress"
-          class="w-32 lg:w-40 xl:w-48 max-w-full"
-        >
-          <UProgress
-            :model-value="row.original.progress.percent ?? 0"
-            :max="100"
-            :color="row.original.status === 'completed' ? 'success' : 'primary'"
-            size="sm"
+        <template #status-cell="{ row }">
+          <UBadge
+            :label="row.original.status"
+            :color="statusColor(row.original.status)"
+            variant="subtle"
           />
-          <p class="text-xs text-muted mt-1 truncate">
-            {{ row.original.progress.message || '' }}
-          </p>
-        </div>
-        <span
-          v-else
-          class="text-sm text-muted"
-        >—</span>
-      </template>
+        </template>
 
-      <template #result-cell="{ row }">
-        <span class="block max-w-xs text-xs leading-relaxed text-muted whitespace-normal [overflow-wrap:anywhere]">{{ formatResult(row.original) }}</span>
-      </template>
+        <template #progress-cell="{ row }">
+          <div
+            v-if="row.original.progress"
+            class="w-32 lg:w-40 xl:w-48 max-w-full"
+          >
+            <UProgress
+              :model-value="row.original.progress.percent ?? 0"
+              :max="100"
+              :color="row.original.status === 'completed' ? 'success' : 'primary'"
+              size="sm"
+            />
+            <p class="text-xs text-muted mt-1 truncate">
+              {{ row.original.progress.message || '' }}
+            </p>
+          </div>
+          <span
+            v-else
+            class="text-sm text-muted"
+          >—</span>
+        </template>
 
-      <template #timing-cell="{ row }">
-        <span class="text-sm text-muted">{{ formatDate(row.original.startedAt) }}</span>
-      </template>
+        <template #result-cell="{ row }">
+          <span class="block max-w-xs text-xs leading-relaxed text-muted whitespace-normal [overflow-wrap:anywhere]">{{ formatResult(row.original) }}</span>
+        </template>
 
-      <template #duration-cell="{ row }">
-        <ClientOnly>
-          <span class="text-sm text-muted">{{ formatDuration(row.original.startedAt, row.original.completedAt) }}</span>
-        </ClientOnly>
-      </template>
+        <template #timing-cell="{ row }">
+          <span class="text-sm text-muted">{{ formatDate(row.original.startedAt) }}</span>
+        </template>
 
-      <template #actions-cell="{ row }">
-        <UButton
-          icon="i-lucide-eye"
-          color="neutral"
-          variant="ghost"
-          aria-label="View details"
-          @click="openDetails(row.original)"
-        />
-      </template>
-    </UTable>
+        <template #duration-cell="{ row }">
+          <ClientOnly>
+            <span class="text-sm text-muted">{{ formatDuration(row.original.startedAt, row.original.completedAt) }}</span>
+          </ClientOnly>
+        </template>
+
+        <template #actions-cell="{ row }">
+          <UButton
+            icon="i-lucide-eye"
+            color="neutral"
+            variant="ghost"
+            aria-label="View details"
+            @click="openDetails(row.original)"
+          />
+        </template>
+      </UTable>
+    </HorizontalScroll>
 
     <UModal
       v-model:open="modalOpen"

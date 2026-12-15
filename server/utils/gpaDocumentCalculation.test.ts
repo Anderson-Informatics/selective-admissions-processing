@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { calculateGpaDocument, canAutoAccept, matchStudentName, partialAcceptanceMultiplier, TERM_WEIGHTS } from './gpaDocumentCalculation'
+import { calculateGpaDocument, assessGpaDocuments, matchStudentName, TERM_WEIGHTS } from './gpaDocumentCalculation'
 import { classifyCourseName, inferGradeLevelFromName, inferTermFromLabel, normalizeGpaDocumentsPolicy, normalizeCourseName, normalizeSchoolYear } from './gpaDocumentPolicy'
 import type { DocumentExtraction } from './gpaDocumentExtraction'
 
@@ -99,10 +99,10 @@ describe('calculateGpaDocument', () => {
     const output = calculateGpaDocument({
       extractions: [{ fileId: 'f1', extraction: baseExtraction(courses) }],
       applicant: APPLICANT,
-      policy: policy({ autoAccept: true })
+      policy: policy()
     })
     expect(output.issues.some(i => i.code === 'GRADE_PERCENTAGE')).toBe(true)
-    expect(canAutoAccept(output, policy({ autoAccept: true }))).toBe(false)
+    expect(output.results.find(r => r.scope === 'core')?.value).toBeNull()
   })
 
   it('flags plus/minus letter grades for review', () => {
@@ -224,18 +224,81 @@ describe('calculateGpaDocument', () => {
   })
 })
 
-describe('canAutoAccept / partialAcceptanceMultiplier', () => {
-  it('auto-accepts only clean complete runs when enabled', () => {
-    const courses = [...fullCoverageCourses('2024-25'), ...fullCoverageCourses('2025-26')]
-    const output = calculateGpaDocument({ extractions: [{ fileId: 'f', extraction: baseExtraction(courses) }], applicant: APPLICANT, policy: policy() })
-    expect(canAutoAccept(output, policy({ autoAccept: true }))).toBe(true)
-    expect(canAutoAccept(output, policy({ autoAccept: false }))).toBe(false)
+describe('advisory assessment', () => {
+  const analyze = (courses: DocumentExtraction['courses'], overrides: Partial<DocumentExtraction> = {}, extractions?: { fileId: string, extraction: DocumentExtraction }[]) => {
+    const p = policy({ requiredSchoolYears: [] })
+    const output = calculateGpaDocument({ extractions: extractions || [{ fileId: 'f', extraction: baseExtraction(courses, overrides) }], applicant: APPLICANT, policy: p })
+    return { output, assessment: assessGpaDocuments(output, p), policy: p }
+  }
+
+  it('keeps headerless continuation pages when document context agrees', () => {
+    const courses = fullCoverageCourses('2024-25')
+    const { assessment } = analyze(courses, {}, [
+      { fileId: 'header', extraction: baseExtraction([], { schoolYear: '2024-25' }) },
+      { fileId: 'page', extraction: baseExtraction(courses, { studentName: undefined, schoolYear: undefined, gradeLevel: undefined }) }
+    ])
+    expect(assessment.outcome).toBe('likely_incomplete')
+    expect(assessment.reasons).not.toContain('NAME_MISSING')
+    expect(assessment.reasons).not.toContain('PAGE_IDENTITY_UNCERTAIN')
   })
 
-  it('returns coverage-band multipliers for partial acceptance', () => {
+  it('treats missing applicant identity as uncertainty', () => {
+    const p = policy({ requiredSchoolYears: [] })
+    const output = calculateGpaDocument({ extractions: [{ fileId: 'f', extraction: baseExtraction(fullCoverageCourses()) }], applicant: {}, policy: p })
+    expect(assessGpaDocuments(output, p).outcome).toBe('needs_review')
+  })
+
+  it.each([5, 6])('assesses %s distinct quarters without double-counting', (quarters) => {
+    const courses = [...fullCoverageCourses('2024-25'), ...fullCoverageCourses('2025-26')].filter(c => c.schoolYear === '2024-25' || Number(c.termLabel?.slice(1)) <= quarters - 4)
+    const { assessment } = analyze(courses)
+    expect(assessment.coverageYears).toBe(quarters / 4)
+    expect(assessment.outcome).toBe(quarters === 6 ? 'appears_complete' : 'likely_incomplete')
+  })
+
+  it('counts overlapping annual and quarter evidence once', () => {
+    const annual = fullCoverageCourses('2024-25').filter(c => c.termLabel === 'Q1').map(c => ({ ...c, term: 'annual' as const, termLabel: 'Year' }))
+    const { assessment } = analyze([...annual, ...fullCoverageCourses('2024-25'), ...annual])
+    expect(assessment.coverageYears).toBe(1)
+    expect(assessment.outcome).toBe('likely_incomplete')
+  })
+
+  it('counts three semesters as 1.5 years', () => {
+    const courses = [...fullCoverageCourses('2024-25').filter(c => ['Q1', 'Q2'].includes(c.termLabel!)), ...fullCoverageCourses('2025-26').filter(c => c.termLabel === 'Q1')].map(c => ({ ...c, term: 'semester' as const, termLabel: c.termLabel?.replace('Q', 'S') }))
+    expect(analyze(courses).assessment).toMatchObject({ coverageYears: 1.5, outcome: 'appears_complete' })
+  })
+
+  it('separates grade conversion problems from document coverage', () => {
+    const courses = [...fullCoverageCourses('2024-25'), ...fullCoverageCourses('2025-26')].map(c => ({ ...c, gradeRaw: '95%', gradeLetter: undefined }))
+    const { output, assessment } = analyze(courses)
+    expect(output.results[0]?.value).toBeNull()
+    expect(assessment.outcome).toBe('appears_complete')
+  })
+
+  it.each([{ studentName: undefined }, { studentName: 'Someone Else' }, { legible: false }])('flags clear identity or legibility deficiencies', (overrides) => {
+    expect(analyze(fullCoverageCourses('2024-25'), overrides).assessment.outcome).toBe('likely_incomplete')
+  })
+
+  it('checks all extracted identities, not only the first name', () => {
+    const courses = fullCoverageCourses('2024-25')
+    expect(analyze(courses, {}, [{ fileId: 'one', extraction: baseExtraction(courses) }, { fileId: 'two', extraction: baseExtraction(courses, { studentName: 'Someone Else' }) }]).assessment.outcome).toBe('likely_incomplete')
+  })
+
+  it('does not turn provider errors or unknown periods into applicant deficiencies', () => {
+    const { output, policy: p } = analyze(fullCoverageCourses('2024-25'))
+    expect(assessGpaDocuments(output, p, [...output.issues, { code: 'EXTRACTION_ERROR', severity: 'blocking', stage: 'extraction', scope: 'both', retryable: true, message: 'unavailable' }]).outcome).toBe('needs_review')
+    expect(analyze(fullCoverageCourses('2024-25').map(c => ({ ...c, termLabel: 'Unknown' }))).assessment.outcome).toBe('needs_review')
+  })
+
+  it('marks clean complete documents as appearing complete without acceptance', () => {
+    const courses = [...fullCoverageCourses('2024-25'), ...fullCoverageCourses('2025-26')]
+    const output = calculateGpaDocument({ extractions: [{ fileId: 'f', extraction: baseExtraction(courses) }], applicant: APPLICANT, policy: policy() })
+    expect(assessGpaDocuments(output, policy()).outcome).toBe('appears_complete')
+  })
+
+  it('flags confidently insufficient coverage', () => {
     const courses = fullCoverageCourses('2025-26') // 1.0 year
     const output = calculateGpaDocument({ extractions: [{ fileId: 'f', extraction: baseExtraction(courses) }], applicant: APPLICANT, policy: policy() })
-    expect(partialAcceptanceMultiplier(output, policy())).toBe(0.6)
+    expect(assessGpaDocuments(output, policy()).outcome).toBe('likely_incomplete')
   })
 })
 

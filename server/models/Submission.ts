@@ -35,7 +35,6 @@ export interface Submission {
   gpaStatus?: string
   gpaDpscd?: boolean
   gpaOptIn?: boolean
-  gpaFiles?: boolean
   routingHistory?: Array<{
     fromStageId?: string
     fromStageName?: string
@@ -102,7 +101,6 @@ const submissionSchema = new Schema<Submission>({
   gpaStatus: { type: String, index: true },
   gpaDpscd: { type: Boolean },
   gpaOptIn: { type: Boolean },
-  gpaFiles: { type: Boolean },
   routingHistory: {
     type: [{
       fromStageId: String,

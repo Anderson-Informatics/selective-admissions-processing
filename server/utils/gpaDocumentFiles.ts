@@ -43,12 +43,12 @@ export function discoverGpaFiles(fieldDataEntries: { entryId: string, fieldData:
   const allowed = new Set(uploadFieldIds)
   const refs: GpaDocumentFileRef[] = []
   const issues: GpaDocumentIssue[] = []
-  const seenNames = new Set<string>() // parents sometimes upload the same file twice; count it once
+  const seenNames = new Set<string>() // repeated references count once; filenames alone do not identify documents
   for (const entry of fieldDataEntries) {
     for (const field of entry.fieldData || []) {
       const f = field as Record<string, unknown>
       const formFieldId = typeof f.formFieldId === 'string' ? f.formFieldId : ''
-      if (allowed.size && !allowed.has(formFieldId)) continue
+      if (!allowed.has(formFieldId)) continue
       if (f.fieldType !== 'file_upload' && !Array.isArray(f.files)) continue
       for (const file of (f.files as unknown[]) || []) {
         const fileObj = file as Record<string, unknown>
@@ -58,7 +58,7 @@ export function discoverGpaFiles(fieldDataEntries: { entryId: string, fieldData:
           continue
         }
         const fileName = String(fileObj.fileName || fileId)
-        const nameKey = fileName.trim().toLowerCase()
+        const nameKey = `${entry.entryId}|${fileId}`
         if (seenNames.has(nameKey)) {
           issues.push({ code: 'DUPLICATE_FILE', severity: 'info', stage: 'discovery', scope: 'both', retryable: false, message: `${fileName} was uploaded more than once; counting it once`, fileId })
           continue

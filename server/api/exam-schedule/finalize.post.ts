@@ -1,13 +1,15 @@
+import { isExamLocation, type ExamLocation } from '~~/server/utils/examScheduling'
 import { computeSessionAssignment, loadExamScheduleContext, resolveGroupLabelIds } from '~~/server/utils/examSchedulingRun'
 import { createJob } from '~~/server/utils/jobs'
 
 export default defineEventHandler(async (event) => {
   const user = await requireAuth(event)
   await connectDb()
-  const body = await readBody<{ cycleId?: string, sessionLabelId?: string }>(event)
+  const body = await readBody<{ cycleId?: string, sessionLabelId?: string, location?: string }>(event)
   if (!body.cycleId || !body.sessionLabelId) {
     throw createError({ statusCode: 400, statusMessage: 'cycleId and sessionLabelId are required' })
   }
+  const location: ExamLocation = isExamLocation(body.location) ? body.location : 'king'
 
   const context = await loadExamScheduleContext(body.cycleId)
   if (!context) throw createError({ statusCode: 404, statusMessage: 'Cycle not found' })
@@ -17,7 +19,7 @@ export default defineEventHandler(async (event) => {
   const session = context.labels.find(label => label.externalId === body.sessionLabelId)
   if (!session) throw createError({ statusCode: 404, statusMessage: 'Session label not found' })
 
-  const result = await computeSessionAssignment(context, body.sessionLabelId)
+  const result = await computeSessionAssignment(context, body.sessionLabelId, [], location)
   if (result.unassignedIds.length) {
     throw createError({
       statusCode: 409,
@@ -26,7 +28,7 @@ export default defineEventHandler(async (event) => {
     })
   }
   const usedGroupKeys = Object.keys(result.groups).filter(key => result.groups[key]!.length > 0)
-  const { missing } = resolveGroupLabelIds(context, usedGroupKeys)
+  const { missing } = resolveGroupLabelIds(context, usedGroupKeys, location)
   if (missing.length) {
     throw createError({
       statusCode: 400,
@@ -37,6 +39,7 @@ export default defineEventHandler(async (event) => {
   const job = await createJob('exam_schedule_finalize', body.cycleId, user.email, {
     sessionLabelId: body.sessionLabelId,
     sessionName: session.name,
+    location,
     templateId: context.config.messageTemplateId,
     assignments: result.assignments,
     groupCounts: Object.fromEntries(Object.entries(result.groups).map(([key, ids]) => [key, ids.length])),

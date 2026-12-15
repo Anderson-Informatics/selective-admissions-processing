@@ -46,6 +46,10 @@ describe('normalizeScoringConfig', () => {
     expect(config.dpscdBonusPoints).toBe(10)
     expect(config.requireComplete).toBe(true)
   })
+  it('defaults internal form sync to enabled and honors an explicit opt-out', () => {
+    expect(normalizeScoringConfig({ internalForm: { formId: 'form' } }).internalForm?.enabled).toBe(true)
+    expect(normalizeScoringConfig({ internalForm: { formId: 'form', enabled: false } }).internalForm?.enabled).toBe(false)
+  })
 })
 
 describe('decision compilation', () => {
@@ -95,6 +99,12 @@ describe('decision compilation', () => {
 })
 
 describe('compileApplicationScores', () => {
+  it('does not compile legacy document-derived official GPAs', async () => {
+    mockData({ submissions: [{ submissionId: 's' }], gpa: [{ submissionId: 's', resolvedSource: 'files', resolvedCumulativeGpa: 4, files: { runId: 'old', cumulativeGpa: 4, complete: true } }] })
+    const output = await compileApplicationScores({ cycleId: 'c', applicationId: 'a', config: fullConfig })
+    expect(output.records[0]?.record).toMatchObject({ gpaRecorded: false, totalAppScore: 0, gpa: { score: null } })
+  })
+
   it('compiles a fully-ready 9th-grade record with both totals', async () => {
     mockData({
       submissions: [{ submissionId: 'sub-1', catchment: { marygrove: 'Primary' }, mappedFields: { DPSCD: 'Yes' } }],
@@ -112,6 +122,23 @@ describe('compileApplicationScores', () => {
     expect(record.totalAppScore).toBe(37 + 35 + 18 + 10)
     expect(record.totalMarygroveScore).toBe(37 + 35 + 18 + 10 + 8)
     expect(output.gpaOperations[0]).toMatchObject({ updateOne: { update: { $set: { gpaMultiplier: 1, gpaBonusEligible: true, gpaScore: 35 } } } })
+  })
+
+  it('excludes ConflictOfInterest=Yes reviews from the essay mean and count', async () => {
+    mockData({
+      submissions: [{ submissionId: 'sub-1', labelIds: [], catchment: { marygrove: 'None' } }],
+      hspt: [{ linkedSubmissionId: 'sub-1', status: 'linked', sourceId: 'src-1', overall: 20 }],
+      gpa: [{ submissionId: 'sub-1', resolvedCumulativeGpa: 3.0, resolvedSource: 'dpscd', dpscd: { quartersAvailable: 6 } }],
+      essayStages: [{ stageId: 'essay-stage', name: 'Essay Scoring' }],
+      reviews: [
+        { submissionId: 'sub-1', stageId: 'essay-stage', stageName: 'Essay Scoring', status: 'completed', score: 18, completedAt: new Date() },
+        { submissionId: 'sub-1', stageId: 'essay-stage', stageName: 'Essay Scoring', status: 'completed', score: 2, completedAt: new Date(), mappedData: { ConflictOfInterest: 'Yes' } }
+      ]
+    })
+    const output = await compileApplicationScores({ cycleId: 'c1', applicationId: 'a1', config: fullConfig })
+    const record = output.records[0]!.record
+    expect(record.essay).toMatchObject({ score: 18, reviewCount: 1 })
+    expect(record.essayScored).toBe(true)
   })
 
   it('gates totals to 0 when required inputs are missing', async () => {

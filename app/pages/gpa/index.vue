@@ -49,6 +49,7 @@ interface UploadPreview {
   skippedWithdrawn: number
   wouldClearWithdrawn: number
   optInMissingFromFile: number
+  multiSchoolSubmissions: number
   optInLabelResolved: boolean
   rows: PreviewRow[]
   errors: string[]
@@ -64,6 +65,7 @@ interface UploadResult {
   clearedWithdrawn: number
   missingOptInLabel: number
   notEnrolled: number
+  multiSchoolSubmissions: number
   warnings: string[]
   errors: string[]
 }
@@ -106,11 +108,11 @@ const sourceItems: SelectItem[] = [
   { label: 'Partial GPA', value: 'partial' },
   { label: 'DPSCD / PowerSchool', value: 'dpscd' },
   { label: 'Opt-In', value: 'optIn' },
-  { label: 'Documents (files)', value: 'files' },
   { label: 'No resolved source', value: 'none' }
 ]
 const selectedStatus = ref('all')
 const selectedSource = ref('all')
+const selectedApplication = ref('all')
 const page = ref(1)
 const limit = 50
 
@@ -123,12 +125,27 @@ function applySearch() {
   search.value = searchInput.value.trim()
 }
 
-watch([selectedCycleId, selectedStatus, selectedSource, search, sorting], () => {
+watch([selectedCycleId, selectedStatus, selectedSource, selectedApplication, search, sorting], () => {
   page.value = 1
   expanded.value = {}
 }, { deep: true })
 
+watch(selectedCycleId, () => {
+  selectedApplication.value = 'all'
+})
+
 const requestFetch = useRequestFetch()
+const { data: applications } = useAsyncData<{ _id: string, name: string }[]>(
+  'gpa-applications',
+  (_nuxtApp, { signal }) => selectedCycleId.value
+    ? requestFetch(`/api/applications?cycleId=${selectedCycleId.value}`, { signal })
+    : Promise.resolve([]),
+  { default: () => [], watch: [selectedCycleId] }
+)
+const applicationItems = computed<SelectItem[]>(() => [
+  { label: 'All applications', value: 'all' },
+  ...(applications.value || []).map(app => ({ label: app.name, value: app._id }))
+])
 const { data, status, refresh } = useAsyncData<{
   records: GpaReviewItem[]
   total: number
@@ -149,9 +166,10 @@ const { data, status, refresh } = useAsyncData<{
     params.set('sortOrder', sorting.value[0]?.desc === false ? 'asc' : 'desc')
     if (selectedStatus.value !== 'all') params.set('gpaStatus', selectedStatus.value)
     if (selectedSource.value !== 'all') params.set('source', selectedSource.value)
+    if (selectedApplication.value !== 'all') params.set('applicationId', selectedApplication.value)
     return requestFetch(`/api/gpa?${params.toString()}`, { signal })
   },
-  { default: () => ({ records: [], total: 0, page: 1, limit }), watch: [selectedCycleId, selectedStatus, selectedSource, search, sorting, page] }
+  { default: () => ({ records: [], total: 0, page: 1, limit }), watch: [selectedCycleId, selectedStatus, selectedSource, selectedApplication, search, sorting, page] }
 )
 
 const totalPages = computed(() => Math.ceil((data.value?.total || 0) / limit))
@@ -187,12 +205,13 @@ const { data: importSummary, refresh: refreshImportSummary } = useAsyncData(
   'gpa-latest-import',
   async (_nuxtApp, { signal }) => {
     const cycleId = selectedCycleId.value
-    const job = cycleId ? await requestFetch<ImportSummary | null>('/api/gpa/latest-import', { query: { cycleId }, signal }) : null
-    return { cycleId, job }
+    const jobs = cycleId ? await requestFetch<{ dpscd: ImportSummary | null, hsUpload: ImportSummary | null }>('/api/gpa/latest-import', { query: { cycleId }, signal }) : null
+    return { cycleId, jobs }
   },
   { server: false, lazy: true, watch: [selectedCycleId] }
 )
-const latestDpscdImport = computed(() => importSummary.value?.cycleId === selectedCycleId.value ? importSummary.value.job : null)
+const latestDpscdImport = computed(() => importSummary.value?.cycleId === selectedCycleId.value ? importSummary.value.jobs?.dpscd : null)
+const latestHsImport = computed(() => importSummary.value?.cycleId === selectedCycleId.value ? importSummary.value.jobs?.hsUpload : null)
 const showDuplicateStudentNumbers = computed(() => selectedSource.value === 'dpscd')
 const { data: duplicateReport, status: duplicateStatus, error: duplicateError, refresh: refreshDuplicates } = useAsyncData(
   'gpa-duplicates',
@@ -327,8 +346,107 @@ async function finishUpload() {
   await refreshGpaData()
 }
 
+// --- HS SIS upload modal ----------------------------------------------------
+
+interface HsUploadResult {
+  processed: number
+  matched: number
+  inserted: number
+  updated: number
+  unmatched: number
+  skippedWithdrawn: number
+  skippedIneligible: number
+  clearedWithdrawn?: number
+  warnings: string[]
+  errors: string[]
+}
+
+const hsModalOpen = ref(false)
+const hsStage = ref<'select' | 'importing' | 'complete' | 'failed'>('select')
+const hsFiles = ref<File[]>([])
+const hsUploadId = ref('')
+const hsProgress = ref(0)
+const hsMessage = ref('')
+const hsResult = ref<HsUploadResult | null>(null)
+const hsError = ref('')
+let hsPollTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearHsPoll() {
+  if (hsPollTimer) clearTimeout(hsPollTimer)
+  hsPollTimer = null
+}
+
+function openHsModal() {
+  clearHsPoll()
+  hsStage.value = 'select'
+  hsFiles.value = []
+  hsUploadId.value = ''
+  hsProgress.value = 0
+  hsMessage.value = ''
+  hsResult.value = null
+  hsError.value = ''
+  hsModalOpen.value = true
+}
+
+function selectHsFiles(event: Event) {
+  hsFiles.value = [...((event.target as HTMLInputElement).files || [])]
+}
+
+async function pollHsUpload() {
+  if (!hsUploadId.value) return
+  try {
+    const response = await $fetch<UploadStatusResponse>(`/api/gpa/hs/uploads/${hsUploadId.value}`)
+    hsProgress.value = response.job?.progress?.percent || 0
+    hsMessage.value = response.job?.progress?.message || ''
+
+    if (response.upload.status === 'completed') {
+      hsResult.value = (response.upload.result || null) as unknown as HsUploadResult | null
+      hsProgress.value = 100
+      hsStage.value = 'complete'
+      await refreshGpaData()
+      return
+    }
+    if (response.upload.status === 'failed' || response.job?.status === 'failed') {
+      hsError.value = response.upload.error || response.job?.error || 'HS GPA import failed'
+      hsStage.value = 'failed'
+      return
+    }
+
+    hsPollTimer = setTimeout(pollHsUpload, 1000)
+  } catch (error: unknown) {
+    hsError.value = (error as { data?: { statusMessage?: string } }).data?.statusMessage || 'Failed to check import progress'
+    hsStage.value = 'failed'
+  }
+}
+
+async function startHsUpload() {
+  if (!hsFiles.value.length || !selectedCycleId.value) return
+  const formData = new FormData()
+  formData.set('cycleId', selectedCycleId.value)
+  for (const file of hsFiles.value) formData.append('files', file)
+
+  hsStage.value = 'importing'
+  hsProgress.value = 0
+  hsMessage.value = 'Uploading CSV files'
+  try {
+    const response = await $fetch<{ uploadId: string }>('/api/gpa/hs/upload', { method: 'POST', body: formData })
+    hsUploadId.value = response.uploadId
+    await pollHsUpload()
+  } catch (error: unknown) {
+    hsError.value = (error as { data?: { statusMessage?: string } }).data?.statusMessage || 'Failed to start HS GPA import'
+    hsStage.value = 'failed'
+  }
+}
+
+async function finishHsUpload() {
+  clearHsPoll()
+  hsModalOpen.value = false
+  await refreshGpaData()
+}
+
 onBeforeUnmount(() => {
   clearUploadPoll()
+  clearHsPoll()
 })
 
 function rowStatusColor(status: PreviewRow['status']) {
@@ -452,6 +570,14 @@ function formatDate(value?: string) {
         />
       </UFormField>
 
+      <UFormField label="Application">
+        <USelect
+          v-model="selectedApplication"
+          :items="applicationItems"
+          class="w-full"
+        />
+      </UFormField>
+
       <div class="flex flex-wrap items-end gap-2">
         <UButton
           icon="i-lucide-download"
@@ -468,6 +594,14 @@ function formatDate(value?: string) {
           @click="openUploadModal"
         >
           Upload Opt-In GPA files
+        </UButton>
+        <UButton
+          icon="i-lucide-upload"
+          variant="outline"
+          :disabled="!selectedCycleId"
+          @click="openHsModal"
+        >
+          Upload HS GPA file
         </UButton>
       </div>
     </div>
@@ -489,6 +623,27 @@ function formatDate(value?: string) {
           class="text-muted"
         >
           — {{ latestDpscdImport.result.matched ?? 0 }} matched, {{ latestDpscdImport.result.unmatched ?? 0 }} unmatched, {{ latestDpscdImport.result.updated ?? 0 }} updated
+        </span>
+      </div>
+    </UCard>
+
+    <UCard
+      v-if="latestHsImport"
+      class="mb-6"
+    >
+      <div class="flex flex-wrap items-center gap-3 text-sm">
+        <span class="font-medium">Latest HS GPA upload</span>
+        <UBadge
+          :label="latestHsImport.status"
+          :color="latestHsImport.status === 'completed' ? 'success' : latestHsImport.status === 'failed' ? 'error' : 'warning'"
+          variant="subtle"
+        />
+        <span class="text-muted">{{ formatDate(latestHsImport.createdAt) }}</span>
+        <span
+          v-if="latestHsImport.result"
+          class="text-muted"
+        >
+          — {{ latestHsImport.result.matched ?? 0 }} matched, {{ latestHsImport.result.unmatched ?? 0 }} unmatched, {{ latestHsImport.result.updated ?? 0 }} updated
         </span>
       </div>
     </UCard>
@@ -530,64 +685,65 @@ function formatDate(value?: string) {
       Loading GPA records...
     </div>
 
-    <UTable
-      v-else
-      v-model:sorting="sorting"
-      v-model:expanded="expanded"
-      :sorting-options="{ manualSorting: true }"
-      :loading="status === 'pending'"
-      :data="data?.records || []"
-      :columns="recordColumns"
-      :get-row-id="(row: GpaReviewItem) => row._id"
-      empty="No submissions found for the selected cycle and filters."
-    >
-      <template #expand-cell="{ row }">
-        <UButton
-          variant="ghost"
-          color="neutral"
-          size="xs"
-          :aria-label="row.getIsExpanded() ? 'Collapse GPA details' : 'Expand GPA details'"
-          :icon="row.getIsExpanded() ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'"
-          @click="row.toggleExpanded()"
-        />
-      </template>
-      <template #student-cell="{ row }">
-        <a
-          :href="`https://dpscd.submittable.com/submissions/${row.original.submissionId}`"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="font-medium text-primary hover:underline"
-        >
-          {{ row.original.student || row.original.submissionName || '—' }}
-        </a>
-      </template>
-      <template #gpaStatus-cell="{ row }">
-        <UBadge
-          :label="row.original.gpaStatus || 'Incomplete'"
-          :color="gpaStatusColor(row.original.gpaStatus)"
-          variant="subtle"
-        />
-      </template>
-      <template #resolvedSource-cell="{ row }">
-        {{ sourceLabel(row.original.resolvedSource) }}
-      </template>
-      <template #enrollmentConsidered-cell="{ row }">
-        {{ formatEnrollment(row.original) }}
-      </template>
-      <template #currentStageName-cell="{ row }">
-        <div class="max-w-64 whitespace-normal break-words">
-          <div class="font-medium">
-            {{ row.original.currentStageName || '—' }}
+    <HorizontalScroll v-if="!(status === 'pending' && !data?.records.length)">
+      <UTable
+        v-model:sorting="sorting"
+        v-model:expanded="expanded"
+        :sorting-options="{ manualSorting: true }"
+        :loading="status === 'pending'"
+        :data="data?.records || []"
+        :columns="recordColumns"
+        :get-row-id="(row: GpaReviewItem) => row._id"
+        empty="No submissions found for the selected cycle and filters."
+      >
+        <template #expand-cell="{ row }">
+          <UButton
+            variant="ghost"
+            color="neutral"
+            size="xs"
+            :aria-label="row.getIsExpanded() ? 'Collapse GPA details' : 'Expand GPA details'"
+            :icon="row.getIsExpanded() ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'"
+            @click="row.toggleExpanded()"
+          />
+        </template>
+        <template #student-cell="{ row }">
+          <a
+            :href="`https://dpscd.submittable.com/submissions/${row.original.submissionId}`"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="font-medium text-primary hover:underline"
+          >
+            {{ row.original.student || row.original.submissionName || '—' }}
+          </a>
+        </template>
+        <template #gpaStatus-cell="{ row }">
+          <UBadge
+            :label="row.original.gpaStatus || 'Incomplete'"
+            :color="gpaStatusColor(row.original.gpaStatus)"
+            variant="subtle"
+          />
+        </template>
+        <template #resolvedSource-cell="{ row }">
+          {{ sourceLabel(row.original.resolvedSource) }}
+        </template>
+        <template #enrollmentConsidered-cell="{ row }">
+          {{ formatEnrollment(row.original) }}
+        </template>
+        <template #currentStageName-cell="{ row }">
+          <div class="max-w-64 whitespace-normal break-words">
+            <div class="font-medium">
+              {{ row.original.currentStageName || '—' }}
+            </div>
+            <div class="text-sm text-muted">
+              {{ requiredGpaAction(row.original) }}
+            </div>
           </div>
-          <div class="text-sm text-muted">
-            {{ requiredGpaAction(row.original) }}
-          </div>
-        </div>
-      </template>
-      <template #expanded="{ row }">
-        <GpaReviewDetail :record="row.original" />
-      </template>
-    </UTable>
+        </template>
+        <template #expanded="{ row }">
+          <GpaReviewDetail :record="row.original" />
+        </template>
+      </UTable>
+    </HorizontalScroll>
 
     <div
       v-if="totalPages > 1"
@@ -635,57 +791,58 @@ function formatDate(value?: string) {
           />
         </template>
       </UAlert>
-      <UTable
-        v-else
-        :data="duplicateStudentNumbers"
-        :columns="duplicateColumns"
-        :get-row-id="(row: DuplicateStudentNumberItem) => row.submissionId"
-        :loading="duplicateStatus === 'pending'"
-        :empty="duplicateStatus === 'pending' ? 'Loading duplicate student numbers...' : 'No duplicate student numbers found.'"
-      >
-        <template #studentNumber-cell="{ row }">
-          <span class="font-medium">{{ row.original.studentNumber }}</span>
-        </template>
-        <template #duplicateCount-cell="{ row }">
-          <UBadge
-            :label="`${row.original.duplicateCount} matches`"
-            color="warning"
-            variant="subtle"
-          />
-        </template>
-        <template #student-cell="{ row }">
-          <a
-            :href="`https://dpscd.submittable.com/submissions/${row.original.submissionId}`"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="font-medium text-primary hover:underline"
-          >
-            {{ row.original.student || row.original.submissionIdInt || row.original.submissionId }}
-          </a>
-        </template>
-        <template #gpaStatus-cell="{ row }">
-          <UBadge
-            :label="row.original.gpaStatus || 'Incomplete'"
-            :color="gpaStatusColor(row.original.gpaStatus)"
-            variant="subtle"
-          />
-        </template>
-        <template #resolvedSource-cell="{ row }">
-          {{ sourceLabel(row.original.resolvedSource) }}
-        </template>
-        <template #applicationName-cell="{ row }">
-          {{ row.original.applicationName || '—' }}
-        </template>
-        <template #status-cell="{ row }">
-          {{ row.original.status || '—' }}
-        </template>
-        <template #currentStageName-cell="{ row }">
-          {{ row.original.currentStageName || '—' }}
-        </template>
-        <template #dpscdStudentName-cell="{ row }">
-          {{ row.original.dpscdStudentName || '—' }}
-        </template>
-      </UTable>
+      <HorizontalScroll v-if="!duplicateError">
+        <UTable
+          :data="duplicateStudentNumbers"
+          :columns="duplicateColumns"
+          :get-row-id="(row: DuplicateStudentNumberItem) => row.submissionId"
+          :loading="duplicateStatus === 'pending'"
+          :empty="duplicateStatus === 'pending' ? 'Loading duplicate student numbers...' : 'No duplicate student numbers found.'"
+        >
+          <template #studentNumber-cell="{ row }">
+            <span class="font-medium">{{ row.original.studentNumber }}</span>
+          </template>
+          <template #duplicateCount-cell="{ row }">
+            <UBadge
+              :label="`${row.original.duplicateCount} matches`"
+              color="warning"
+              variant="subtle"
+            />
+          </template>
+          <template #student-cell="{ row }">
+            <a
+              :href="`https://dpscd.submittable.com/submissions/${row.original.submissionId}`"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="font-medium text-primary hover:underline"
+            >
+              {{ row.original.student || row.original.submissionIdInt || row.original.submissionId }}
+            </a>
+          </template>
+          <template #gpaStatus-cell="{ row }">
+            <UBadge
+              :label="row.original.gpaStatus || 'Incomplete'"
+              :color="gpaStatusColor(row.original.gpaStatus)"
+              variant="subtle"
+            />
+          </template>
+          <template #resolvedSource-cell="{ row }">
+            {{ sourceLabel(row.original.resolvedSource) }}
+          </template>
+          <template #applicationName-cell="{ row }">
+            {{ row.original.applicationName || '—' }}
+          </template>
+          <template #status-cell="{ row }">
+            {{ row.original.status || '—' }}
+          </template>
+          <template #currentStageName-cell="{ row }">
+            {{ row.original.currentStageName || '—' }}
+          </template>
+          <template #dpscdStudentName-cell="{ row }">
+            {{ row.original.dpscdStudentName || '—' }}
+          </template>
+        </UTable>
+      </HorizontalScroll>
     </section>
 
     <UModal
@@ -741,6 +898,12 @@ function formatDate(value?: string) {
             />
             <UBadge
               :label="`${uploadPreview.notEnrolled} not enrolled min terms`"
+              color="warning"
+              variant="subtle"
+            />
+            <UBadge
+              v-if="uploadPreview.multiSchoolSubmissions"
+              :label="`${uploadPreview.multiSchoolSubmissions} multi-school`"
               color="warning"
               variant="subtle"
             />
@@ -810,7 +973,7 @@ function formatDate(value?: string) {
             color="success"
             variant="subtle"
             title="Opt-In GPA import complete"
-            :description="`${uploadResult.updated + uploadResult.inserted} records written (${uploadResult.inserted} new, ${uploadResult.updated} updated), ${uploadResult.skippedUnmatched} unmatched skipped, ${uploadResult.skippedWithdrawn || 0} withdrawn skipped, ${uploadResult.clearedWithdrawn || 0} withdrawn records cleared, ${uploadResult.missingOptInLabel} imported without Opt-In label.`"
+            :description="`${uploadResult.updated + uploadResult.inserted} records written (${uploadResult.inserted} new, ${uploadResult.updated} updated), ${uploadResult.skippedUnmatched} unmatched skipped, ${uploadResult.skippedWithdrawn || 0} withdrawn skipped, ${uploadResult.clearedWithdrawn || 0} withdrawn records cleared, ${uploadResult.missingOptInLabel} imported without Opt-In label, ${uploadResult.multiSchoolSubmissions || 0} multi-school.`"
           />
           <pre
             v-if="uploadResult.warnings.length"
@@ -858,6 +1021,96 @@ function formatDate(value?: string) {
             @click="uploadStage === 'complete' || uploadStage === 'failed' ? (finishUpload(), close()) : cancelUpload()"
           >
             {{ uploadStage === 'review' ? 'Cancel import' : 'Close' }}
+          </UButton>
+        </div>
+      </template>
+    </UModal>
+
+    <UModal
+      v-model:open="hsModalOpen"
+      title="Upload HS GPA file"
+      :ui="{ content: '!max-w-2xl' }"
+      @update:open="(open: boolean) => { if (!open) clearHsPoll() }"
+    >
+      <template #body>
+        <div v-if="hsStage === 'select'">
+          <UFormField label="SIS GPA export (.csv)">
+            <input
+              type="file"
+              multiple
+              accept=".csv"
+              class="block w-full text-sm"
+              @change="selectHsFiles"
+            >
+          </UFormField>
+          <p class="text-sm text-muted mt-3">
+            PowerSchool/SIS export with student_number, Simple_GPA_89, and Overall_GPA_HS columns. Only submissions in applications configured for HS upload are updated; existing DPSCD records on those submissions are overwritten.
+          </p>
+          <p
+            v-if="hsFiles.length"
+            class="text-sm mt-2"
+          >
+            {{ hsFiles.length }} file{{ hsFiles.length === 1 ? '' : 's' }} selected
+          </p>
+        </div>
+
+        <div v-else-if="hsStage === 'importing'">
+          <UProgress
+            :model-value="hsProgress"
+            :max="100"
+            class="mb-2"
+          />
+          <p class="text-sm text-muted">
+            {{ hsMessage || 'Processing...' }}
+          </p>
+        </div>
+
+        <div v-else-if="hsStage === 'complete' && hsResult">
+          <UAlert
+            color="success"
+            variant="subtle"
+            title="HS GPA import complete"
+            :description="`${hsResult.inserted + hsResult.updated} records written (${hsResult.inserted} new, ${hsResult.updated} updated), ${hsResult.matched} matched, ${hsResult.unmatched} unmatched, ${hsResult.skippedIneligible} in ineligible applications, ${hsResult.skippedWithdrawn} withdrawn skipped.`"
+          />
+          <pre
+            v-if="hsResult.warnings.length || hsResult.errors.length"
+            class="text-xs bg-muted p-4 rounded overflow-auto max-h-48 mt-4"
+          >{{ [...hsResult.errors, ...hsResult.warnings].join('\n') }}</pre>
+        </div>
+
+        <div v-else-if="hsStage === 'failed'">
+          <UAlert
+            color="error"
+            variant="subtle"
+            title="Import failed"
+            :description="hsError"
+          />
+        </div>
+      </template>
+
+      <template #footer>
+        <div class="flex gap-2">
+          <UButton
+            v-if="hsStage === 'select'"
+            :disabled="!hsFiles.length"
+            @click="startHsUpload"
+          >
+            Start import
+          </UButton>
+          <UButton
+            v-if="hsStage === 'complete' || hsStage === 'failed'"
+            color="neutral"
+            @click="finishHsUpload"
+          >
+            Done
+          </UButton>
+          <UButton
+            color="neutral"
+            variant="outline"
+            :disabled="hsStage === 'importing'"
+            @click="hsStage === 'complete' || hsStage === 'failed' ? finishHsUpload() : (clearHsPoll(), hsModalOpen = false)"
+          >
+            Close
           </UButton>
         </div>
       </template>

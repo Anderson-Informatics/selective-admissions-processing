@@ -1,6 +1,6 @@
 import mongoose, { Schema, type Types } from 'mongoose'
 
-export type GpaUploadSource = 'dpscd' | 'opt_in'
+export type GpaUploadSource = 'dpscd' | 'opt_in' | 'hs_upload'
 export type GpaUploadStatus = 'previewing' | 'importing' | 'ready' | 'confirming' | 'completed' | 'failed' | 'cancelled'
 
 export interface GpaUploadFile {

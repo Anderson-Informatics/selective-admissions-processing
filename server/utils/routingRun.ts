@@ -12,8 +12,8 @@ import { normalizeRoutingConfig } from './routingConfig'
 import { applicantName, routingPreviewFilter } from './routingPreview'
 import { resolveSubmissionRound } from './cycleRounds'
 import { selectDpscdSnapshot } from './dpscdSnapshots'
-import { computeReviewCompletion, resolveGpa, routeSubmission, type ReviewCompletionResult, type ResolvedGpa, type RoutingContext, type RoutingDecision, type RoutingStage } from './routingEvaluator'
-import { examSessionForSubmission, normalizeExamSchedulingConfig } from './examScheduling'
+import { computeReviewCompletion, isConflictOfInterestReview, resolveGpa, routeSubmission, type ReviewCompletionResult, type ResolvedGpa, type RoutingContext, type RoutingDecision, type RoutingStage } from './routingEvaluator'
+import { examSeasonYear, examSessionForSubmission, normalizeExamSchedulingConfig } from './examScheduling'
 
 export interface RoutingEvaluationOptions {
   cycleId: string
@@ -60,7 +60,7 @@ export function buildRoutingContext(
       hsptResultId: submission.hsptResultId,
       status: submission.status
     },
-    reviews: reviews.map(review => ({
+    reviews: reviews.filter(review => !isConflictOfInterestReview(review)).map(review => ({
       stageId: review.stageId,
       stageName: stages.find(stage => stage.stageId === review.stageId)?.name || review.stageName,
       status: review.status,
@@ -88,10 +88,10 @@ export async function loadListOptionLabels(cycleId: string): Promise<Record<stri
 }
 
 export async function loadExamSessionContext(cycleId: string, submissionId: string): Promise<Record<string, string> | undefined> {
-  const cycle = await CycleModel.findById(cycleId).select('examScheduling').lean()
+  const cycle = await CycleModel.findById(cycleId).select('examScheduling year').lean()
   if (!cycle?.examScheduling) return undefined
   const config = normalizeExamSchedulingConfig(cycle.examScheduling as Record<string, unknown>)
-  const tokens = examSessionForSubmission(submissionId, config)
+  const tokens = examSessionForSubmission(submissionId, config, undefined, examSeasonYear((cycle as { year?: string }).year))
   return tokens ? { ...tokens } : undefined
 }
 

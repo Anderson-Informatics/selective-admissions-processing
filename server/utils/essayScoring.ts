@@ -25,6 +25,7 @@ import { buildEssayExport } from './essayExport'
 import { persistJobExport } from './exportFiles'
 import { buildEssayStats, reviewerKey, type EssayStats } from './essayStats'
 import { isWithdrawnSubmission } from './submissionStatus'
+import { isConflictOfInterestReview } from './routingEvaluator'
 
 type ProgressFn = (update: Partial<JobProgress>) => Promise<void>
 
@@ -194,9 +195,11 @@ async function computeEssayStats(ctx: EssayContext, cycleId: string, includeOver
     stageId: ctx.essayStageId,
     submissionId: { $in: activeSubmissionIds }
   })
-    .select('reviewerId createdBy score status completedAt createdAt submissionId')
+    .select('reviewerId createdBy score status completedAt createdAt submissionId mappedData')
     .lean()
-  const reviewerIds = [...new Set(reviews.map(review => reviewerKey(review)).filter(id => id !== 'unknown'))]
+  const conflictedReviews = reviews.filter(isConflictOfInterestReview).length
+  const usableReviews = reviews.filter(review => !isConflictOfInterestReview(review))
+  const reviewerIds = [...new Set(usableReviews.map(review => reviewerKey(review)).filter(id => id !== 'unknown'))]
   const reviewerNames = await loadReviewerNames(reviewerIds)
   const counts = new Map<string, number>()
   for (const submission of activeSubmissions) {
@@ -204,7 +207,7 @@ async function computeEssayStats(ctx: EssayContext, cycleId: string, includeOver
     if (entry?.status) counts.set(entry.status, (counts.get(entry.status) || 0) + 1)
   }
   const statusCounts = [...counts.entries()].map(([status, count]) => ({ status, count })).sort((a, b) => b.count - a.count)
-  return buildEssayStats(reviews, { reviewerNames, includeOverall, statusCounts })
+  return buildEssayStats(usableReviews, { reviewerNames, includeOverall, statusCounts, excludedConflicted: conflictedReviews })
 }
 
 export async function runEssayBeginScoring(options: EssayJobOptions) {

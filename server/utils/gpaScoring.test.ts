@@ -60,6 +60,17 @@ describe('deriveGpaBonusEligible', () => {
     })).toBe(false)
   })
 
+  it('grants the bonus for a complete hs_upload DPSCD record', () => {
+    expect(deriveGpaBonusEligible({
+      reviews: [],
+      gpa: { dpscd: { importSource: 'hs_upload', cumulativeGpa: 3.6 } }
+    })).toBe(true)
+    expect(deriveGpaBonusEligible({
+      reviews: [],
+      gpa: { dpscd: { importSource: 'hs_upload' } }
+    })).toBe(false)
+  })
+
   it('requires an explicit yes for Opt-In enrollment terms', () => {
     expect(deriveGpaBonusEligible({
       reviews: [],
@@ -71,23 +82,13 @@ describe('deriveGpaBonusEligible', () => {
     })).toBe(false)
     expect(deriveGpaBonusEligible({
       reviews: [],
-      gpa: { optIn: { cumulativeGpa: 3.8, enrolledMinTerms: 'no' } }
+      gpa: { optIn: { cumulativeGpa: 3.8, enrolledMinTerms: 'no', multipleSchools: true } }
     })).toBe(false)
   })
 
-  it('grants the bonus for a complete accepted files record only', () => {
-    expect(deriveGpaBonusEligible({
-      reviews: [],
-      gpa: { files: { runId: 'r1', cumulativeGpa: 3.5, complete: true } }
-    })).toBe(true)
-    expect(deriveGpaBonusEligible({
-      reviews: [],
-      gpa: { files: { runId: 'r1', cumulativeGpa: 3.5, complete: false } }
-    })).toBe(false)
-    expect(deriveGpaBonusEligible({
-      reviews: [],
-      gpa: { files: { runId: 'r1' } }
-    })).toBe(false)
+  it('ignores legacy accepted document results for bonus eligibility', () => {
+    const gpa = { dpscd: {}, files: { runId: 'r1', cumulativeGpa: 3.5, complete: true } }
+    expect(deriveGpaBonusEligible({ reviews: [], gpa })).toBe(false)
   })
 
   it('uses the latest completed bonus review', () => {
@@ -102,9 +103,15 @@ describe('deriveGpaBonusEligible', () => {
 })
 
 describe('deriveGpaMultiplier', () => {
-  it('returns 1 for a complete files source and the stamped value otherwise', () => {
-    expect(deriveGpaMultiplier({ resolvedSource: 'files', hasResolvedGpa: true, filesMultiplier: 1 })).toBe(1)
-    expect(deriveGpaMultiplier({ resolvedSource: 'files', hasResolvedGpa: true, filesMultiplier: 0.6 })).toBe(0.6)
-    expect(deriveGpaMultiplier({ resolvedSource: 'files', hasResolvedGpa: false, filesMultiplier: 1 })).not.toBe(1)
+  it('ignores a legacy files multiplier', () => {
+    const input = { resolvedSource: 'files', hasResolvedGpa: true, filesMultiplier: 1 }
+    expect(deriveGpaMultiplier(input)).toBe(0)
+  })
+  it('returns 1 for a resolved hs_upload DPSCD record without quarters', () => {
+    expect(deriveGpaMultiplier({ resolvedSource: 'dpscd', hasResolvedGpa: true, dpscdImportSource: 'hs_upload' })).toBe(1)
+  })
+  it('still requires quarters for api-sourced DPSCD records', () => {
+    expect(deriveGpaMultiplier({ resolvedSource: 'dpscd', hasResolvedGpa: true, dpscdImportSource: 'dpscd_api', quartersAvailable: 5 })).toBe(0.8)
+    expect(deriveGpaMultiplier({ resolvedSource: 'dpscd', hasResolvedGpa: true, quartersAvailable: 6 })).toBe(1)
   })
 })

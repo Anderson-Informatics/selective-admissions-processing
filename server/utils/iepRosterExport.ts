@@ -27,7 +27,7 @@ export async function buildIepRosterWorkbook(rows: IepRosterRow[]) {
 }
 
 export async function buildIepRosterCards(input: IepRosterRow[]) {
-  const rows = [...input].sort(compareRosterNames)
+  const rows = input.filter(row => row.finalGroup !== 'No Accommodations').sort(compareRosterNames)
   const children: FileChild[] = []
   const paragraph = (value: string, notice = false) => new Paragraph({
     alignment: AlignmentType.CENTER,
@@ -52,7 +52,12 @@ export async function buildIepRosterCards(input: IepRosterRow[]) {
             verticalAlign: VerticalAlign.TOP,
             margins: { top: 120, bottom: 120, left: 160, right: 160 },
             children: student
-              ? [paragraph(student.lastName && student.firstName ? `${student.lastName}, ${student.firstName}` : student.fullName || 'Name unavailable'), ...student.notices.map(notice => paragraph(notice, true))]
+              ? [
+                  paragraph(student.lastName && student.firstName ? `${student.lastName}, ${student.firstName}` : student.fullName || 'Name unavailable'),
+                  paragraph(student.finalGroup),
+                  paragraph(`Submittable ID: ${student.submissionIdInt ?? student.submissionId}`),
+                  ...student.notices.map(notice => paragraph(notice, true))
+                ]
               : [new Paragraph('')]
           })
         })

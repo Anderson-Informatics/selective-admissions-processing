@@ -239,66 +239,68 @@ function statusColor(issue: ValidationIssue) {
       Showing {{ data?.issues.length || 0 }} of {{ data?.total || 0 }} issues
     </p>
 
-    <UTable
-      :data="data?.issues || []"
-      :columns="columns"
-      :loading="status === 'pending'"
-      empty="No validation issues found. Run validation from the Jobs page to populate issues."
-      class="border rounded-lg mb-4"
-    >
-      <template #submission-cell="{ row }">
-        <a
-          :href="`https://dpscd.submittable.com/submissions/${row.original.submissionId}`"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="text-sm font-medium hover:underline"
-        >
-          {{ row.original.fullName }}
-        </a>
-      </template>
+    <HorizontalScroll>
+      <UTable
+        :data="data?.issues || []"
+        :columns="columns"
+        :loading="status === 'pending'"
+        empty="No validation issues found. Run validation from the Jobs page to populate issues."
+        class="border rounded-lg mb-4"
+      >
+        <template #submission-cell="{ row }">
+          <a
+            :href="`https://dpscd.submittable.com/submissions/${row.original.submissionId}`"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="text-sm font-medium hover:underline"
+          >
+            {{ row.original.fullName }}
+          </a>
+        </template>
 
-      <template #type-cell="{ row }">
-        <span class="text-sm">{{ row.original.type }}</span>
-      </template>
+        <template #type-cell="{ row }">
+          <span class="text-sm">{{ row.original.type }}</span>
+        </template>
 
-      <template #severity-cell="{ row }">
-        <UBadge
-          :label="row.original.severity"
-          :color="severityColor(row.original.severity)"
-          variant="subtle"
-        />
-      </template>
+        <template #severity-cell="{ row }">
+          <UBadge
+            :label="row.original.severity"
+            :color="severityColor(row.original.severity)"
+            variant="subtle"
+          />
+        </template>
 
-      <template #message-cell="{ row }">
-        <div class="max-w-52 text-xs whitespace-normal break-words leading-snug">
-          {{ row.original.message }}
-        </div>
-      </template>
+        <template #message-cell="{ row }">
+          <div class="max-w-52 text-xs whitespace-normal break-words leading-snug">
+            {{ row.original.message }}
+          </div>
+        </template>
 
-      <template #status-cell="{ row }">
-        <UBadge
-          :label="statusLabel(row.original)"
-          :color="statusColor(row.original)"
-          variant="subtle"
-        />
-      </template>
+        <template #status-cell="{ row }">
+          <UBadge
+            :label="statusLabel(row.original)"
+            :color="statusColor(row.original)"
+            variant="subtle"
+          />
+        </template>
 
-      <template #updatedAt-cell="{ row }">
-        <span class="text-sm text-muted">{{ formatDateTime(row.original.updatedAt) }}</span>
-      </template>
+        <template #updatedAt-cell="{ row }">
+          <span class="text-sm text-muted">{{ formatDateTime(row.original.updatedAt) }}</span>
+        </template>
 
-      <template #actions-cell="{ row }">
-        <UButton
-          v-if="row.original.status === 'open'"
-          size="xs"
-          color="neutral"
-          variant="outline"
-          label="Mark resolved"
-          :loading="resolving.has(row.original._id)"
-          @click="resolveIssue(row.original._id)"
-        />
-      </template>
-    </UTable>
+        <template #actions-cell="{ row }">
+          <UButton
+            v-if="row.original.status === 'open'"
+            size="xs"
+            color="neutral"
+            variant="outline"
+            label="Mark resolved"
+            :loading="resolving.has(row.original._id)"
+            @click="resolveIssue(row.original._id)"
+          />
+        </template>
+      </UTable>
+    </HorizontalScroll>
 
     <div
       v-if="data?.issues.length"

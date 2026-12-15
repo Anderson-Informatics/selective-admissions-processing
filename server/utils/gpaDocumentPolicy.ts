@@ -3,7 +3,7 @@
 //
 // Normalizes `Application.scoring.gpaDocuments` into a typed policy. All
 // defaults are strict: unknown courses/scales flag for review rather than
-// guessing, and auto-accept is opt-in per application.
+// guessing; all findings and calculations remain advisory.
 // ---------------------------------------------------------------------------
 
 export type CoreArea = 'ela' | 'math' | 'science' | 'social'
@@ -42,10 +42,6 @@ export interface GpaDocumentsPolicy {
   aPlusAs43: boolean
   /** Average sub-category rows into one subject term grade per period. */
   rollupSubscores: boolean
-  /** Coverage-years band → multiplier for staff-accepted partial results (e.g. {'1':0.6,'0.5':0.4}). */
-  partialMultiplierMap: Record<string, number>
-  /** Allow fully-clean complete results to auto-accept without staff review. */
-  autoAccept: boolean
   maxFileBytes: number
   maxPdfPages: number
   maxPagesPerStudent: number
@@ -53,7 +49,7 @@ export interface GpaDocumentsPolicy {
   maxImageMegapixels: number
 }
 
-export const POLICY_VERSION = 'gpaDocuments.v1'
+export const POLICY_VERSION = 'gpaDocuments.advisory.v2'
 
 export const DEFAULT_GRADE_POINTS: Record<string, number> = {
   a: 4, b: 3, c: 2, d: 1, f: 0
@@ -98,13 +94,6 @@ export const DEFAULT_CORE_COURSE_MAP: Record<string, CourseClass> = {
   'habits of success': 'excluded', 'social emotional learning': 'excluded',
   'work skills': 'excluded', 'social skills': 'excluded', 'conduct': 'excluded',
   'citizenship': 'excluded', 'effort': 'excluded', 'behavior': 'excluded', 'behaviour': 'excluded'
-}
-
-export const DEFAULT_PARTIAL_MULTIPLIER_MAP: Record<string, number> = {
-  1.25: 0.8,
-  1: 0.6,
-  0.5: 0.4,
-  0.25: 0.2
 }
 
 const DEFAULT_LIMITS = {
@@ -236,7 +225,6 @@ export function normalizeGpaDocumentsPolicy(raw: unknown): GpaDocumentsPolicy {
   const limits = (config.limits && typeof config.limits === 'object' ? config.limits : {}) as Record<string, unknown>
   const coreCourseMap = (config.coreCourseMap && typeof config.coreCourseMap === 'object' ? config.coreCourseMap : {}) as Record<string, unknown>
   const gradePoints = (config.gradePoints && typeof config.gradePoints === 'object' ? config.gradePoints : {}) as Record<string, unknown>
-  const partialMultiplierMap = (config.partialMultiplierMap && typeof config.partialMultiplierMap === 'object' ? config.partialMultiplierMap : {}) as Record<string, unknown>
   const num = (value: unknown, fallback: number) => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback)
   const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string' && v.trim() !== '') : [])
   return {
@@ -259,8 +247,6 @@ export function normalizeGpaDocumentsPolicy(raw: unknown): GpaDocumentsPolicy {
     plusMinusEnabled: config.plusMinusEnabled === true,
     aPlusAs43: config.aPlusAs43 !== false,
     rollupSubscores: config.rollupSubscores !== false,
-    partialMultiplierMap: { ...DEFAULT_PARTIAL_MULTIPLIER_MAP, ...Object.fromEntries(Object.entries(partialMultiplierMap).map(([k, v]) => [k, Number(v)])) },
-    autoAccept: config.autoAccept === true,
     maxFileBytes: num(limits.maxFileBytes, DEFAULT_LIMITS.maxFileBytes),
     maxPdfPages: num(limits.maxPdfPages, DEFAULT_LIMITS.maxPdfPages),
     maxPagesPerStudent: num(limits.maxPagesPerStudent, DEFAULT_LIMITS.maxPagesPerStudent),
@@ -291,14 +277,4 @@ export function gradePointsFor(letter: string, modifier: string | undefined, pol
   }
   if (modifier === '-') return Math.max(0, base - 0.3)
   return base
-}
-
-/** Multiplier for a staff-accepted partial files result based on coverage years. */
-export function partialFilesMultiplier(coverageYears: number, policy: GpaDocumentsPolicy): number {
-  const bands = Object.entries(policy.partialMultiplierMap)
-    .map(([key, value]) => ({ min: Number(key), value }))
-    .filter(band => Number.isFinite(band.min) && Number.isFinite(band.value))
-    .sort((a, b) => b.min - a.min)
-  const band = bands.find(b => coverageYears >= b.min)
-  return band ? band.value : 0
 }

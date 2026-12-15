@@ -3,7 +3,12 @@ import type { SelectItem, TableColumn } from '@nuxt/ui'
 
 interface Cycle { _id: string, year: string, name: string, active: boolean }
 
+interface Assessment { outcome: string, reasons: string[], coverageYears: number, requiredCoverageYears: number }
+interface Comparison { machineGpa: number | null, humanGpa: number | null, difference: number | null, absoluteDifference: number | null, reviewId?: string, completedAt?: string, unavailableReason?: string }
+
 interface RunRow {
+  assessment?: Assessment
+  comparison?: Comparison
   _id: string
   submissionId: string
   submissionIdInt?: number
@@ -16,6 +21,8 @@ interface RunRow {
 }
 
 interface RunDoc {
+  assessment?: Assessment
+  decisions?: { action: string, actor: string, rationale?: string, at: string }[]
   _id: string
   submissionId: string
   submissionIdInt?: number
@@ -23,7 +30,7 @@ interface RunDoc {
   revision: number
   extraction?: Record<string, unknown>
   results?: { scope: string, method?: string, value?: number | null, coverageYears?: number, complete?: boolean }[]
-  issues?: { code: string, severity: string, message?: string }[]
+  issues?: { code: string, severity: string, message?: string, fileId?: string }[]
   printedGpas?: { label: string, value: number, scale?: number, weighted?: boolean, schoolYear?: string }[]
   courses?: Record<string, unknown>[]
   files?: { entryId: string, fileId: string, fileName: string, fileSizeBytes?: number }[]
@@ -32,8 +39,8 @@ interface RunDoc {
 interface RunDetail {
   run: RunDoc
   submission?: { submissionIdInt?: number, mappedFields?: Record<string, string> }
-  gpa?: { resolvedCumulativeGpa?: number | null, resolvedSource?: string | null }
-  revisions?: Record<string, unknown>[]
+  comparison?: Comparison
+  revisions?: { _id: string, revision: number, state: string, createdAt: string, decisions: { at: string, actor: string, action: string, rationale?: string }[] }[]
 }
 
 const { data: cycles } = await useFetch<Cycle[]>('/api/cycles')
@@ -53,11 +60,9 @@ const tabItems = [
 
 const stateItems: SelectItem[] = [
   { label: 'Needs review', value: 'needs_review' },
-  { label: 'Proposed', value: 'proposed' },
-  { label: 'Accepted', value: 'accepted' },
-  { label: 'Rejected', value: 'rejected' },
-  { label: 'Stale', value: 'stale' },
-  { label: 'All states', value: 'all' }
+  { label: 'Likely incomplete', value: 'likely_incomplete' },
+  { label: 'Appears complete', value: 'appears_complete' },
+  { label: 'All assessments', value: 'all' }
 ]
 const selectedState = ref('needs_review')
 const searchInput = ref('')
@@ -80,7 +85,7 @@ const { data, status, refresh } = useAsyncData<{
     signal,
     query: {
       cycleId: selectedCycleId.value,
-      state: selectedState.value === 'all' ? '' : selectedState.value,
+      assessment: selectedState.value === 'all' ? '' : selectedState.value,
       search: search.value,
       page: page.value,
       limit
@@ -89,14 +94,18 @@ const { data, status, refresh } = useAsyncData<{
 }, { watch: [selectedCycleId, selectedState, search, page] })
 
 const stateColors: Record<string, string> = {
-  proposed: 'info', needs_review: 'warning', accepted: 'success', rejected: 'error', stale: 'neutral', error: 'error', processing: 'info'
+  appears_complete: 'success', likely_incomplete: 'error', needs_review: 'warning', stale: 'neutral', error: 'error', analyzed: 'info', processing: 'info'
 }
+const assessmentLabel = (value?: string) => ({ appears_complete: 'Appears complete', likely_incomplete: 'Likely incomplete', needs_review: 'Needs review' }[value || ''] || 'Legacy / not assessed')
+const displayGpa = (value?: number | null) => value == null ? '—' : value.toFixed(3)
 
 const columns: TableColumn<RunRow>[] = [
   { accessorKey: 'submissionIdInt', header: 'Sub ID' },
   { accessorKey: 'extraction.studentName', header: 'Student (document)' },
-  { accessorKey: 'state', header: 'State' },
-  { accessorKey: 'core', header: 'Core GPA' },
+  { accessorKey: 'state', header: 'Advisory assessment' },
+  { accessorKey: 'core', header: 'Machine core GPA' },
+  { id: 'human', header: 'Human GPA' },
+  { id: 'difference', header: 'Machine − human' },
   { accessorKey: 'coverage', header: 'Coverage' },
   { accessorKey: 'issues', header: 'Issues' },
   { accessorKey: 'revision', header: 'Rev' },
@@ -127,7 +136,6 @@ const detailOpen = ref(false)
 const detailLoading = ref(false)
 const decisionPending = ref(false)
 const rationale = ref('')
-const correctedGpa = ref<number | null>(null)
 const toast = useToast()
 
 async function openDetail(row: RunRow) {
@@ -135,22 +143,21 @@ async function openDetail(row: RunRow) {
   detailOpen.value = true
   try {
     detail.value = await requestFetch(`/api/gpa/documents/${row._id}`)
-    correctedGpa.value = null
     rationale.value = ''
   } finally {
     detailLoading.value = false
   }
 }
 
-async function decide(action: 'accept' | 'reject' | 'retry') {
+async function decide(action: 'note' | 'retry') {
   if (!detail.value) return
   decisionPending.value = true
   try {
-    const result = await requestFetch<{ status: string, cumulativeGpa?: number, multiplier?: number }>(`/api/gpa/documents/${detail.value.run._id}/decision`, {
+    await requestFetch(`/api/gpa/documents/${detail.value.run._id}/decision`, {
       method: 'POST',
-      body: { action, rationale: rationale.value || undefined, correctedGpa: correctedGpa.value ?? undefined }
+      body: { action, rationale: rationale.value || undefined }
     })
-    toast.add({ title: action === 'accept' ? `Accepted (GPA ${result.cumulativeGpa?.toFixed(2)}, ×${result.multiplier})` : action === 'reject' ? 'Rejected' : 'Retry queued' })
+    toast.add({ title: action === 'note' ? 'Note saved' : 'Retry queued; current assessment retained until replacement' })
     detailOpen.value = false
     await refresh()
   } catch (error: unknown) {
@@ -179,8 +186,7 @@ interface CandidateRow {
   reasons: string[]
   fileCount: number
   gpaStatus?: string
-  resolvedSource?: string
-  latestRun?: { state: string, revision: number, coreGpa?: number | null, updatedAt?: string }
+  latestRun?: { state: string, assessment?: string, revision: number, coreGpa?: number | null, updatedAt?: string }
 }
 
 const candidateSearchInput = ref('')
@@ -205,8 +211,7 @@ const candidateColumns: TableColumn<CandidateRow>[] = [
   { accessorKey: 'fileCount', header: 'Files' },
   { id: 'scope', header: 'Scope' },
   { id: 'latestRun', header: 'Latest run' },
-  { accessorKey: 'resolvedSource', header: 'GPA source' },
-  { accessorKey: 'gpaStatus', header: 'GPA status' }
+  { accessorKey: 'gpaStatus', header: 'Official GPA status' }
 ]
 
 const selectedIds = ref<Set<string>>(new Set())
@@ -270,6 +275,12 @@ function scopeLabel(row: CandidateRow) {
       help="gpaDocuments"
     />
 
+    <UAlert
+      title="Advisory only"
+      description="Document findings and machine GPA comparisons never change official GPA records, completeness status, scores, labels, or routing. Appears complete is not a verification of document validity."
+      color="info"
+      variant="subtle"
+    />
     <div class="flex flex-wrap items-center gap-3">
       <USelect
         v-model="selectedCycleId"
@@ -353,7 +364,7 @@ function scopeLabel(row: CandidateRow) {
         :color="(stateColors[state] as any) || 'neutral'"
         variant="subtle"
       >
-        {{ state }}: {{ count }}
+        {{ assessmentLabel(String(state)) }}: {{ count }}
       </UBadge>
     </div>
 
@@ -366,14 +377,20 @@ function scopeLabel(row: CandidateRow) {
     >
       <template #state-cell="{ row }">
         <UBadge
-          :color="(stateColors[row.original.state] as any) || 'neutral'"
+          :color="(stateColors[row.original.assessment?.outcome || ''] as any) || 'neutral'"
           variant="subtle"
         >
-          {{ row.original.state }}
+          {{ assessmentLabel(row.original.assessment?.outcome) }}{{ row.original.state === 'stale' ? ' (stale)' : '' }}
         </UBadge>
       </template>
       <template #core-cell="{ row }">
         {{ coreGpa(row.original) }}
+      </template>
+      <template #human-cell="{ row }">
+        {{ displayGpa(row.original.comparison?.humanGpa) }}
+      </template>
+      <template #difference-cell="{ row }">
+        {{ displayGpa(row.original.comparison?.difference) }}
       </template>
       <template #coverage-cell="{ row }">
         {{ coverage(row.original) }}
@@ -424,15 +441,12 @@ function scopeLabel(row: CandidateRow) {
           :color="(stateColors[row.original.latestRun.state] as any) || 'neutral'"
           variant="subtle"
         >
-          {{ row.original.latestRun.state }} (rev {{ row.original.latestRun.revision }})
+          {{ assessmentLabel(row.original.latestRun.assessment) }} (rev {{ row.original.latestRun.revision }})
         </UBadge>
         <span
           v-else
           class="text-muted"
         >—</span>
-      </template>
-      <template #resolvedSource-cell="{ row }">
-        {{ row.original.resolvedSource || '—' }}
       </template>
       <template #gpaStatus-cell="{ row }">
         {{ row.original.gpaStatus || '—' }}
@@ -484,7 +498,16 @@ function scopeLabel(row: CandidateRow) {
             <div><span class="text-muted">Doc grade level:</span> {{ detail.run.extraction?.gradeLevel || '—' }}</div>
             <div><span class="text-muted">Document type:</span> {{ detail.run.extraction?.documentType || '—' }}</div>
             <div><span class="text-muted">Provider:</span> {{ detail.run.extraction?.provider }} {{ detail.run.extraction?.model }}</div>
-            <div><span class="text-muted">Current GPA:</span> {{ detail.gpa?.resolvedCumulativeGpa ?? '—' }} ({{ detail.gpa?.resolvedSource || 'none' }})</div>
+            <div><span class="text-muted">Advisory assessment:</span> {{ assessmentLabel(detail.run.assessment?.outcome) }} ({{ detail.run.state }})</div>
+            <div><span class="text-muted">Machine core GPA:</span> {{ displayGpa(detail.comparison?.machineGpa) }}</div>
+            <div><span class="text-muted">Human GPA Recording:</span> {{ displayGpa(detail.comparison?.humanGpa) }}</div>
+            <div><span class="text-muted">Machine − human:</span> {{ displayGpa(detail.comparison?.difference) }} (absolute {{ displayGpa(detail.comparison?.absoluteDifference) }})</div>
+            <div><span class="text-muted">Human review:</span> {{ detail.comparison?.reviewId || '—' }} · {{ detail.comparison?.completedAt || 'No completion date' }}</div>
+            <div><span class="text-muted">Extracted:</span> {{ detail.run.extraction?.completedAt || '—' }}</div>
+            <div v-if="detail.comparison?.unavailableReason">
+              {{ detail.comparison.unavailableReason }}
+            </div>
+            <div><span class="text-muted">Document coverage:</span> {{ detail.run.assessment?.coverageYears ?? '—' }} / {{ detail.run.assessment?.requiredCoverageYears ?? '—' }} years</div>
           </section>
 
           <section>
@@ -498,7 +521,7 @@ function scopeLabel(row: CandidateRow) {
             >
               <b>{{ result.scope }}</b>: {{ result.value != null ? result.value.toFixed(3) : '—' }}
               · method {{ result.method || '—' }} · coverage {{ result.coverageYears?.toFixed(2) }} yr
-              · {{ result.complete ? 'complete' : 'incomplete' }}
+              · {{ result.complete ? 'coverage threshold met' : 'coverage threshold not met' }} (advisory; see calculation caveats below)
             </div>
           </section>
 
@@ -517,7 +540,7 @@ function scopeLabel(row: CandidateRow) {
               >
                 {{ item.severity }}
               </UBadge>
-              <span><code class="text-xs">{{ item.code }}</code> — {{ item.message }}</span>
+              <span><code class="text-xs">{{ item.code }}</code> — {{ item.message }}{{ item.fileId ? ` (file ${item.fileId})` : '' }}</span>
             </div>
           </section>
 
@@ -684,40 +707,44 @@ function scopeLabel(row: CandidateRow) {
             </div>
           </section>
 
+          <section
+            v-if="detail.revisions?.length"
+            class="space-y-2"
+          >
+            <h3 class="font-semibold">
+              Revision history and notes
+            </h3>
+            <div
+              v-for="revision in detail.revisions"
+              :key="String(revision._id)"
+              class="text-sm border rounded p-2"
+            >
+              Revision {{ revision.revision }} · {{ revision.state }} · {{ revision.createdAt }}
+              <div
+                v-for="(note, i) in revision.decisions"
+                :key="i"
+              >
+                {{ note.at }} · {{ note.actor }} · {{ note.action }}: {{ note.rationale }}
+              </div>
+            </div>
+          </section>
           <section class="space-y-3 border-t pt-4">
-            <UInput
-              v-model.number="correctedGpa"
-              type="number"
-              step="0.01"
-              min="0"
-              max="4.3"
-              placeholder="Corrected GPA (optional)"
-              class="w-56"
-            />
             <UTextarea
               v-model="rationale"
-              placeholder="Rationale (optional)"
+              placeholder="Advisory note (required to save; optional for retry)"
               :rows="2"
             />
             <div class="flex gap-2">
               <UButton
-                label="Accept"
-                color="success"
+                label="Save note"
                 :loading="decisionPending"
-                :disabled="detail.run.state === 'accepted'"
-                @click="decide('accept')"
-              />
-              <UButton
-                label="Reject"
-                color="error"
-                variant="soft"
-                :loading="decisionPending"
-                :disabled="detail.run.state === 'rejected'"
-                @click="decide('reject')"
+                :disabled="!rationale.trim() || detail.run.state === 'stale'"
+                @click="decide('note')"
               />
               <UButton
                 label="Retry extraction"
                 variant="soft"
+                :disabled="detail.run.state === 'stale'"
                 :loading="decisionPending"
                 @click="decide('retry')"
               />

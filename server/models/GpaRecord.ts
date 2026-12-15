@@ -12,12 +12,22 @@ export interface DpscdGpa {
   selectedSnapshot?: 'r1' | 'all'
   selectionIssue?: string
   selectedRound?: string
+  /** 'dpscd_api' (JSON ingestion) or 'hs_upload' (SIS CSV export). */
+  importSource?: 'dpscd_api' | 'hs_upload'
   studentNumber?: number
   studentName?: string
   dob?: Date
   schoolNumber?: number
   schoolName?: string
   gradeLevel?: number
+  /** Submission's mapped GradeEntering value (hs_upload). */
+  gradeEntering?: number
+  /** Simple_GPA_89 from the SIS export (hs_upload). */
+  gpa89?: number
+  /** Overall_GPA_HS from the SIS export (hs_upload). */
+  overallHsGpa?: number
+  /** Source CSV file name (hs_upload). */
+  sourceFile?: string
   minimumEntryDate?: Date
   latestExitDate?: Date
   quartersAvailable?: number
@@ -28,7 +38,7 @@ export interface DpscdGpa {
   extra?: Record<string, unknown>
 }
 
-export interface OptInGpa {
+export interface OptInGpaEntry {
   studentName: string
   firstName: string
   lastName: string
@@ -38,21 +48,16 @@ export interface OptInGpa {
   termsEnrolled?: number
   cumulativeGpa?: number
   schoolName: string
+  schoolKey?: string
   sourceFile: string
   uploadId?: string
   importedAt?: Date
 }
 
-export interface FilesGpa {
-  runId?: string
-  revision?: number
-  cumulativeGpa?: number
-  method?: string
-  scope?: string
-  complete?: boolean
-  multiplier?: number
-  acceptedAt?: Date
-  acceptedBy?: string
+export interface OptInGpa extends OptInGpaEntry {
+  entries?: OptInGpaEntry[]
+  schoolNames?: string[]
+  multipleSchools?: boolean
 }
 
 export interface GpaRecord {
@@ -61,9 +66,8 @@ export interface GpaRecord {
   submissionIdInt?: number
   dpscd?: DpscdGpa
   optIn?: OptInGpa
-  files?: FilesGpa
   resolvedCumulativeGpa?: number | null
-  resolvedSource?: 'recording' | 'dpscd' | 'optIn' | 'files' | 'partial' | null
+  resolvedSource?: 'recording' | 'dpscd' | 'optIn' | 'partial' | null
   gpaMultiplier?: number | null
   gpaBonusEligible?: boolean
   gpaBonus?: number | null
@@ -79,6 +83,22 @@ const snapshotSchema = new Schema<DpscdSnapshot>({
   quartersByGrade: { type: Schema.Types.Mixed }
 }, { _id: false })
 
+const optInEntrySchema = new Schema<OptInGpaEntry>({
+  studentName: String,
+  firstName: String,
+  lastName: String,
+  dob: Date,
+  enrolledMinTerms: String,
+  enrolledMinTermsFlag: Boolean,
+  termsEnrolled: Number,
+  cumulativeGpa: Number,
+  schoolName: String,
+  schoolKey: String,
+  sourceFile: String,
+  uploadId: String,
+  importedAt: Date
+}, { _id: false })
+
 const gpaRecordSchema = new Schema<GpaRecord>({
   cycleId: { type: String, required: true, index: true },
   submissionId: { type: String, required: true },
@@ -88,12 +108,17 @@ const gpaRecordSchema = new Schema<GpaRecord>({
     selectedSnapshot: String,
     selectionIssue: String,
     selectedRound: String,
+    importSource: String,
     studentNumber: Number,
     studentName: String,
     dob: Date,
     schoolNumber: Number,
     schoolName: String,
     gradeLevel: Number,
+    gradeEntering: Number,
+    gpa89: Number,
+    overallHsGpa: Number,
+    sourceFile: String,
     minimumEntryDate: Date,
     latestExitDate: Date,
     quartersAvailable: Number,
@@ -113,20 +138,13 @@ const gpaRecordSchema = new Schema<GpaRecord>({
     termsEnrolled: Number,
     cumulativeGpa: Number,
     schoolName: String,
+    schoolKey: String,
     sourceFile: String,
     uploadId: String,
-    importedAt: Date
-  },
-  files: {
-    runId: String,
-    revision: Number,
-    cumulativeGpa: Number,
-    method: String,
-    scope: String,
-    complete: Boolean,
-    multiplier: Number,
-    acceptedAt: Date,
-    acceptedBy: String
+    importedAt: Date,
+    entries: [optInEntrySchema],
+    schoolNames: [String],
+    multipleSchools: Boolean
   },
   resolvedCumulativeGpa: Number,
   resolvedSource: String,

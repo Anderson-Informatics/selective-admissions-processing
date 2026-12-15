@@ -8,7 +8,7 @@ import { ReviewModel } from '../models/Review'
 import { ReviewStageModel } from '../models/ReviewStage'
 import { SubmissionModel } from '../models/Submission'
 import { normalizeRoutingConfig } from './routingConfig'
-import { computeReviewCompletion, resolveGpa, type RoutingContext, type RoutingReview, type RoutingStage } from './routingEvaluator'
+import { computeReviewCompletion, isConflictOfInterestReview, resolveGpa, type RoutingContext, type RoutingReview, type RoutingStage } from './routingEvaluator'
 import { computeGpaScore, deriveGpaBonusEligible, deriveGpaMultiplier } from './gpaScoring'
 import { normalizeScoringConfig } from './scoreCompilation'
 import { clearGpaRecordsForSubmissions } from './withdrawnGpa'
@@ -47,7 +47,7 @@ function toRoutingStages(stages: Array<Record<string, any>>): RoutingStage[] {
 }
 
 function toRoutingReviews(reviews: Array<Record<string, any>>, stages: RoutingStage[]): RoutingReview[] {
-  return reviews.map(review => ({
+  return reviews.filter(review => !isConflictOfInterestReview(review)).map(review => ({
     stageId: review.stageId,
     stageName: stages.find(stage => stage.stageId === review.stageId)?.name || review.stageName,
     status: review.status,
@@ -91,8 +91,7 @@ export function buildReviewCompletionForSubmission(
     gpaStatus: resolvedGpa.status,
     resolvedGpa,
     gpaDpscd: Boolean(gpa?.dpscd),
-    gpaOptIn: Boolean(gpa?.optIn),
-    gpaFiles: Boolean(gpa?.files?.runId)
+    gpaOptIn: Boolean(gpa?.optIn)
   }
 }
 
@@ -180,7 +179,7 @@ export async function refreshReviewCompletion(options: RefreshOptions): Promise<
             hasResolvedGpa: completion.resolvedGpa.cumulativeGpa != null,
             semesters: partialReview?.mappedData?.Semesters,
             quartersAvailable: gpaRecord?.dpscd?.quartersAvailable,
-            filesMultiplier: gpaRecord?.files?.multiplier
+            dpscdImportSource: gpaRecord?.dpscd?.importSource
           }, scoring.multiplierMap)
           const gpaBonusEligible = deriveGpaBonusEligible({
             reviews: submissionReviews as RoutingReview[],
@@ -226,7 +225,6 @@ export async function refreshReviewCompletion(options: RefreshOptions): Promise<
                 gpaStatus: completion.gpaStatus,
                 gpaDpscd: completion.gpaDpscd,
                 gpaOptIn: completion.gpaOptIn,
-                gpaFiles: completion.gpaFiles,
                 roundKey: round.key,
                 roundName: round.name,
                 roundStatus: round.status

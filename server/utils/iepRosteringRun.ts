@@ -5,8 +5,9 @@ import { SubmissionModel } from '../models/Submission'
 import { ReviewModel } from '../models/Review'
 import { ReviewStageModel } from '../models/ReviewStage'
 import { FieldMappingModel } from '../models/FieldMapping'
-import { buildIepRoster } from './iepRostering'
+import { isExamHsApplicationName } from './examApplications'
 import { normalizeExamSchedulingConfig, type ExamReviewInput, type SchedulableSubmission } from './examScheduling'
+import { buildIepRoster } from './iepRostering'
 
 export async function loadIepRoster(cycleId: string) {
   const cycle = await CycleModel.findById(cycleId).select('examScheduling').lean()
@@ -23,12 +24,7 @@ export async function loadIepRoster(cycleId: string) {
     throw createError({ statusCode: 409, statusMessage: 'Correct the test-day label pattern in Exam Scheduling before creating rosters.' })
   }
   const applications = (await ApplicationModel.find({ cycleId }).select('name initialFormId').lean())
-    .filter((application) => {
-      const name = application.name.trim().replace(/\s+/g, ' ').toLowerCase()
-      return ['9th grade', 'current hs'].includes(name)
-        || /^9th grade exam hs application\s*-\s*fall(?: \d{4})?$/.test(name)
-        || /^exam high school application for current high school students(?: \d{4})?$/.test(name)
-    })
+    .filter(application => isExamHsApplicationName(application.name))
   const applicationIds = applications.map(application => String(application._id))
   if (!applicationIds.length) return { sessions: [], rows: [], diagnostics: ['No 9th Grade or Current HS applications found in this cycle.'], generatedAt: new Date().toISOString() }
   const [submissions, mappings, stages] = await Promise.all([

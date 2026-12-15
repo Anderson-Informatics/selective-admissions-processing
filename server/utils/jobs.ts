@@ -12,6 +12,7 @@ import { runValidationForCycle } from './validation'
 import { reconcileValidationLabelsForCycle } from './validationLabels'
 import { runCatchmentForCycle } from './catchment'
 import { commitOptInGpaUpload, importDpscdGpaRecords, previewOptInGpaUpload } from './gpa'
+import { importHsGpaUpload } from './hsGpaImport'
 import { syncGpaStatusLabels } from './gpaStatusLabels'
 import { syncGpaBonusLabel } from './gpaBonusLabelSync'
 import { clearWithdrawnStatusLabels } from './withdrawnStatusLabels'
@@ -29,6 +30,7 @@ export const JOB_TYPES: { value: JobType, label: string }[] = [
   { value: 'dpscd_gpa_import', label: 'DPSCD GPA import' },
   { value: 'optin_gpa_preview', label: 'Opt-In GPA preview' },
   { value: 'optin_gpa_commit', label: 'Opt-In GPA commit' },
+  { value: 'hs_gpa_import', label: 'HS GPA upload import' },
   { value: 'run_routing', label: 'Run routing' },
   { value: 'score_compilation', label: 'Score compilation' },
   { value: 'essay_begin_scoring', label: 'Essay — Begin Scoring' },
@@ -36,8 +38,10 @@ export const JOB_TYPES: { value: JobType, label: string }[] = [
   { value: 'essay_finish_scoring', label: 'Essay — Finish Scoring' },
   { value: 'registration_sync', label: 'Registration sync' },
   { value: 'exam_schedule_finalize', label: 'Exam schedule — finalize & send' },
+  { value: 'exam_schedule_reschedule', label: 'Exam schedule — reschedule no-shows' },
   { value: 'editing_reminder_send', label: 'Editing follow-up — send reminders' },
-  { value: 'gpa_documents_process', label: 'GPA documents — process' }
+  { value: 'bulk_label_apply', label: 'Bulk label apply' },
+  { value: 'gpa_documents_process', label: 'GPA documents — advisory analysis' }
 ]
 
 interface HandlerResult {
@@ -399,6 +403,12 @@ const jobHandlers: Record<JobType, (job: HydratedDocument<Job>, context: JobCont
     return { result }
   },
 
+  hs_gpa_import: async (job, { setProgress }) => {
+    const result = await importHsGpaUpload(String(job.payload.uploadId), String(job._id), setProgress, job.payload.dryRun === true)
+    if (job.payload.dryRun !== true) await queueReviewCompletionRefresh(job)
+    return { result }
+  },
+
   optin_gpa_preview: async (job, { setProgress, submittable }) => {
     const result = await previewOptInGpaUpload(String(job.payload.uploadId), setProgress, submittable)
     return { result }
@@ -421,12 +431,12 @@ const jobHandlers: Record<JobType, (job: HydratedDocument<Job>, context: JobCont
     const result = {
       total: submissionIds.length,
       processed: 0,
-      proposed: 0,
-      accepted: 0,
+      appearsComplete: 0,
+      likelyIncomplete: 0,
       needsReview: 0,
       skipped: 0,
       dryRun: dryRun === true,
-      submissions: [] as { submissionId: string, state: string, issues: number, coreGpa?: number | null, skippedReason?: string }[]
+      submissions: [] as { submissionId: string, state: string, assessment?: string, issues: number, coreGpa?: number | null, skippedReason?: string }[]
     }
     await setProgress({ phase: 'processing', total: submissionIds.length, processed: 0, percent: 0, message: `Processing GPA documents for ${submissionIds.length} submissions` })
     for (const submissionId of submissionIds) {
@@ -439,18 +449,17 @@ const jobHandlers: Record<JobType, (job: HydratedDocument<Job>, context: JobCont
           submittable
         })
         result.processed += 1
-        if (output.state === 'accepted') result.accepted += 1
-        else if (output.state === 'needs_review') result.needsReview += 1
-        else if (output.state === 'proposed') result.proposed += 1
+        if (output.assessment === 'appears_complete') result.appearsComplete += 1
+        else if (output.assessment === 'needs_review') result.needsReview += 1
+        else if (output.assessment === 'likely_incomplete') result.likelyIncomplete += 1
         else if (output.state === 'skipped') result.skipped += 1
-        result.submissions.push({ submissionId, state: output.state, issues: output.issues, coreGpa: output.coreGpa ?? undefined, skippedReason: output.skippedReason })
+        result.submissions.push({ submissionId, state: output.state, assessment: output.assessment, issues: output.issues, coreGpa: output.coreGpa ?? undefined, skippedReason: output.skippedReason })
       } catch (error) {
         result.processed += 1
         result.submissions.push({ submissionId, state: 'error', issues: 0, skippedReason: (error as Error).message })
       }
       await setProgress({ processed: result.processed, message: `Processed ${result.processed} / ${result.total} submissions` })
     }
-    if (!dryRun && result.accepted > 0) await queueReviewCompletionRefresh(job)
     return { result }
   },
 
@@ -481,8 +490,9 @@ const jobHandlers: Record<JobType, (job: HydratedDocument<Job>, context: JobCont
   score_compilation: async (job, { setProgress, submittable }) => {
     const { runScoreCompilation, normalizeScoringConfig } = await import('./scoreCompilation')
     const { syncInternalForms } = await import('./internalFormSync')
-    const payload = (job.payload || {}) as { applicationId?: string, dryRun?: boolean }
+    const payload = (job.payload || {}) as { applicationId?: string, dryRun?: boolean, skipInternalFormSync?: boolean }
     const dryRun = payload.dryRun === true
+    const skipInternalFormSync = payload.skipInternalFormSync === true
 
     await setProgress({ phase: 'compiling', message: 'Compiling scores' })
     const compilation = await runScoreCompilation({
@@ -499,6 +509,15 @@ const jobHandlers: Record<JobType, (job: HydratedDocument<Job>, context: JobCont
         const application = await ApplicationModel.findById(detail.applicationId).select('name scoring').lean()
         const config = normalizeScoringConfig(application?.scoring)
         if (!config.internalForm?.formId) continue
+        if (skipInternalFormSync || config.internalForm.enabled === false) {
+          internalFormSyncs.push({
+            applicationId: detail.applicationId,
+            name: application?.name,
+            skipped: true,
+            reason: skipInternalFormSync ? 'Job payload disabled internal form sync' : 'Internal form sync disabled in scoring config'
+          })
+          continue
+        }
         await setProgress({ phase: 'syncing_internal_forms', message: `Writing internal forms for ${application?.name}` })
         const sync = await syncInternalForms({
           cycleId: job.cycleId,
@@ -582,6 +601,29 @@ const jobHandlers: Record<JobType, (job: HydratedDocument<Job>, context: JobCont
       setProgress,
       submittable
     }, job)
+    return { result }
+  },
+
+  exam_schedule_reschedule: async (job, { setProgress, submittable }) => {
+    const { runExamReschedule } = await import('./examReschedule')
+    const result = await runExamReschedule({
+      cycleId: job.cycleId,
+      payload: job.payload as { sessionLabelId?: string, sessionName?: string, nextSessionLabelId?: string, nextSessionName?: string },
+      setProgress,
+      submittable
+    })
+    return { result }
+  },
+
+  bulk_label_apply: async (job, { setProgress, submittable }) => {
+    const { runBulkLabelApply } = await import('./bulkLabelApply')
+    const result = await runBulkLabelApply({
+      action: job.payload.action === 'remove' ? 'remove' : 'add',
+      submissionIds: job.payload.submissionIds || [],
+      labelIds: job.payload.labelIds || [],
+      setProgress,
+      submittable
+    })
     return { result }
   }
 }

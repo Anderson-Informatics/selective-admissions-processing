@@ -102,45 +102,47 @@ async function deleteCycle(id: string) {
       </template>
     </PageHeader>
 
-    <UTable
-      :data="cycles || []"
-      :columns="columns"
-      :loading="status === 'pending'"
-    >
-      <template #active-cell="{ row }">
-        <UBadge
-          :label="row.original.active ? 'Active' : 'Inactive'"
-          :color="row.original.active ? 'success' : 'neutral'"
-          variant="subtle"
-        />
-      </template>
+    <HorizontalScroll>
+      <UTable
+        :data="cycles || []"
+        :columns="columns"
+        :loading="status === 'pending'"
+      >
+        <template #active-cell="{ row }">
+          <UBadge
+            :label="row.original.active ? 'Active' : 'Inactive'"
+            :color="row.original.active ? 'success' : 'neutral'"
+            variant="subtle"
+          />
+        </template>
 
-      <template #actions-cell="{ row }">
-        <div class="flex gap-1">
-          <UButton
-            icon="i-lucide-pencil"
-            color="neutral"
-            variant="ghost"
-            :to="`/cycles/${row.original._id}`"
-            aria-label="Edit"
-          />
-          <UButton
-            icon="i-lucide-copy"
-            color="neutral"
-            variant="ghost"
-            aria-label="Clone"
-            @click="openClone(row.original)"
-          />
-          <UButton
-            icon="i-lucide-trash-2"
-            color="error"
-            variant="ghost"
-            aria-label="Delete"
-            @click="deleteCycle(row.original._id)"
-          />
-        </div>
-      </template>
-    </UTable>
+        <template #actions-cell="{ row }">
+          <div class="flex gap-1">
+            <UButton
+              icon="i-lucide-pencil"
+              color="neutral"
+              variant="ghost"
+              :to="`/cycles/${row.original._id}`"
+              aria-label="Edit"
+            />
+            <UButton
+              icon="i-lucide-copy"
+              color="neutral"
+              variant="ghost"
+              aria-label="Clone"
+              @click="openClone(row.original)"
+            />
+            <UButton
+              icon="i-lucide-trash-2"
+              color="error"
+              variant="ghost"
+              aria-label="Delete"
+              @click="deleteCycle(row.original._id)"
+            />
+          </div>
+        </template>
+      </UTable>
+    </HorizontalScroll>
 
     <UModal
       v-model:open="cloneModalOpen"
