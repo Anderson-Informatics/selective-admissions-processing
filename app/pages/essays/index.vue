@@ -41,6 +41,7 @@ interface EssayStats {
   overall?: EssaySummary
   overallReviewers?: ReviewerStat[]
   statusCounts?: { status: string, count: number }[]
+  excludedConflicted?: number
 }
 
 interface EssayJob {
@@ -394,6 +395,12 @@ const overallSorting = ref([{ id: 'completed', desc: true }])
             {{ row.status }}: {{ row.count }}
           </UBadge>
         </div>
+        <p
+          v-if="stats.excludedConflicted"
+          class="text-xs text-muted mt-2"
+        >
+          {{ stats.excludedConflicted }} conflict-of-interest {{ stats.excludedConflicted === 1 ? 'review' : 'reviews' }} excluded from all calculations and status labels.
+        </p>
       </div>
 
       <h2 class="text-lg font-semibold mb-2">

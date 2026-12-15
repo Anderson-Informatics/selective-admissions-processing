@@ -40,6 +40,7 @@ export interface EssayStats {
   overall?: EssaySummary
   overallReviewers?: ReviewerStat[]
   statusCounts?: { status: string, count: number }[]
+  excludedConflicted?: number
 }
 
 const BUCKET_MS = 15 * 60 * 1000
@@ -139,6 +140,7 @@ export function buildEssayStats(
     reviewerNames?: Map<string, string>
     includeOverall?: boolean
     statusCounts?: { status: string, count: number }[]
+    excludedConflicted?: number
   } = {}
 ): EssayStats {
   const { start, end, dayKey } = detroitDayBounds(options.now || new Date())
@@ -172,7 +174,8 @@ export function buildEssayStats(
     overallCompleted: completed.length,
     buckets,
     reviewers: daily.reviewers,
-    statusCounts: options.statusCounts
+    statusCounts: options.statusCounts,
+    excludedConflicted: options.excludedConflicted
   }
   if (options.includeOverall) {
     const overall = summarize(completed, names)

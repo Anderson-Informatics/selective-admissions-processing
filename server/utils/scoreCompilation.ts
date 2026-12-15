@@ -14,7 +14,7 @@ import {
   type GpaTableBand,
   type MultiplierMap
 } from './gpaScoring'
-import { resolveGpa, type RoutingReview } from './routingEvaluator'
+import { isConflictOfInterestReview, resolveGpa, type RoutingReview } from './routingEvaluator'
 import { selectDpscdSnapshot } from './dpscdSnapshots'
 import { isWithdrawnSubmission } from './submissionStatus'
 import { resolveSubmissionRound, type CycleRoundInput } from './cycleRounds'
@@ -50,6 +50,8 @@ export interface InternalFieldMapping {
 
 export interface InternalFormConfig {
   formId?: string
+  /** Set false to compile scores without writing this internal form. Defaults to enabled when a formId is configured. */
+  enabled?: boolean
   /** Submittable formFieldId → source mapping. */
   fields?: Record<string, InternalFieldMapping>
 }
@@ -107,6 +109,7 @@ export function normalizeScoringConfig(raw: unknown): ScoringConfig {
     ...(internalForm
       ? { internalForm: {
           formId: typeof internalForm.formId === 'string' ? internalForm.formId : undefined,
+          enabled: internalForm.enabled !== false,
           fields: (internalForm.fields && typeof internalForm.fields === 'object' ? internalForm.fields : {}) as Record<string, InternalFieldMapping>
         } }
       : {}),
@@ -224,6 +227,7 @@ export async function compileApplicationScores(input: CompileInputs): Promise<Co
   const stageNames = new Map<string, string>()
   for (const stage of essayStages) stageNames.set(stage.stageId, stage.name)
   for (const review of reviews) {
+    if (isConflictOfInterestReview(review)) continue
     const raw = rawReviewsBySubmission.get(review.submissionId) || []
     raw.push(review)
     rawReviewsBySubmission.set(review.submissionId, raw)

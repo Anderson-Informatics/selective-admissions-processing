@@ -1,5 +1,6 @@
 import { ESSAY_JOB_TYPES, JobModel } from '../../models/Job'
 import { ExportFileModel } from '../../models/ExportFile'
+import { toExportBuffer } from '../../utils/exportFiles'
 import { recordDisclosure } from '../../utils/disclosureAudit'
 
 export default defineEventHandler(async (event) => {
@@ -23,7 +24,7 @@ export default defineEventHandler(async (event) => {
     if (!stored) {
       throw createError({ statusCode: 410, statusMessage: 'This export has expired. Re-run the job to generate a new one.' })
     }
-    data = stored.data
+    data = toExportBuffer(stored.data)
     name = stored.name || name
   } else if (exportRef.base64) {
     data = Buffer.from(exportRef.base64, 'base64')

@@ -446,8 +446,9 @@ const jobHandlers: Record<JobType, (job: HydratedDocument<Job>, context: JobCont
   score_compilation: async (job, { setProgress, submittable }) => {
     const { runScoreCompilation, normalizeScoringConfig } = await import('./scoreCompilation')
     const { syncInternalForms } = await import('./internalFormSync')
-    const payload = (job.payload || {}) as { applicationId?: string, dryRun?: boolean }
+    const payload = (job.payload || {}) as { applicationId?: string, dryRun?: boolean, skipInternalFormSync?: boolean }
     const dryRun = payload.dryRun === true
+    const skipInternalFormSync = payload.skipInternalFormSync === true
 
     await setProgress({ phase: 'compiling', message: 'Compiling scores' })
     const compilation = await runScoreCompilation({
@@ -464,6 +465,15 @@ const jobHandlers: Record<JobType, (job: HydratedDocument<Job>, context: JobCont
         const application = await ApplicationModel.findById(detail.applicationId).select('name scoring').lean()
         const config = normalizeScoringConfig(application?.scoring)
         if (!config.internalForm?.formId) continue
+        if (skipInternalFormSync || config.internalForm.enabled === false) {
+          internalFormSyncs.push({
+            applicationId: detail.applicationId,
+            name: application?.name,
+            skipped: true,
+            reason: skipInternalFormSync ? 'Job payload disabled internal form sync' : 'Internal form sync disabled in scoring config'
+          })
+          continue
+        }
         await setProgress({ phase: 'syncing_internal_forms', message: `Writing internal forms for ${application?.name}` })
         const sync = await syncInternalForms({
           cycleId: job.cycleId,

@@ -52,6 +52,7 @@ const selectedCycleId = ref('')
 const selectedApplicationId = ref('entire-cycle')
 const refreshDryRun = ref(false)
 const refreshBatchSize = ref(250)
+const scoreSkipInternalFormSync = ref(false)
 const cycleItems = computed<SelectItem[]>(() =>
   (cycles.value || []).map(cycle => ({ label: `${cycle.year} — ${cycle.name}`, value: cycle._id }))
 )
@@ -338,14 +339,21 @@ watch(() => route.query.jobId, async (id) => {
       </p>
     </div>
 
-    <div class="flex flex-wrap gap-2 mb-6">
+    <div class="flex flex-wrap items-center gap-2 mb-6">
       <UButton
         v-for="option in jobOptions"
         :key="option.value"
         :label="option.label"
         :loading="starting"
         :disabled="!selectedCycleId"
-        @click="runJob(option.value)"
+        @click="runJob(option.value, option.value === 'score_compilation' ? {
+          applicationId: selectedApplicationId === 'entire-cycle' ? undefined : selectedApplicationId,
+          skipInternalFormSync: scoreSkipInternalFormSync
+        } : {})"
+      />
+      <UCheckbox
+        v-model="scoreSkipInternalFormSync"
+        label="Score compilation: skip internal form write-back"
       />
     </div>
 

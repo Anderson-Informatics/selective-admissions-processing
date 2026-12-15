@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { normalizeCycleRounds, resolveSubmissionRound } from './cycleRounds'
 import { buildReviewCompletionForSubmission } from './reviewCompletionRefresh'
-import { computeReviewCompletion, deriveGpaStatus, evaluateCondition, resolveGpa, routeSubmission, type RoutingContext, type RoutingStage } from './routingEvaluator'
+import { computeReviewCompletion, deriveGpaStatus, evaluateCondition, isConflictOfInterestReview, resolveGpa, routeSubmission, type RoutingContext, type RoutingStage } from './routingEvaluator'
 
 const stage = (stageId: string, order: number, role: RoutingStage['role'], routing: Partial<RoutingStage['routing']> = {}): RoutingStage => ({
   stageId,
@@ -146,6 +146,40 @@ describe('review completion evaluator', () => {
     }, [stage('essay', 10, 'work', { statusRules: [{ name: 'default', status: 'Needs Two Reviews', complete: false }] })])
 
     expect(result.reviewCompletion).toEqual([expect.objectContaining({ stageId: 'essay', status: 'Needs Two Reviews', complete: false })])
+  })
+
+  it('ignores ConflictOfInterest=Yes reviews in status rules and completion', () => {
+    const essay = stage('essay', 10, 'work', {
+      statusRules: [
+        { name: 'done', when: { all: [{ kind: 'reviewCount', stageId: 'essay', op: 'gte', value: 1 }] }, status: 'Essay Scoring Complete', complete: true },
+        { name: 'default', status: 'Needs Two Reviews', complete: false }
+      ]
+    })
+    const review = (conflict: string) => ({
+      stageId: 'essay',
+      status: 'complete',
+      completedAt: '2026-01-01',
+      mappedData: { ConflictOfInterest: conflict }
+    })
+
+    expect(isConflictOfInterestReview(review('Yes'))).toBe(true)
+    expect(isConflictOfInterestReview(review('yes'))).toBe(true)
+    expect(isConflictOfInterestReview(review('No'))).toBe(false)
+    expect(isConflictOfInterestReview(review(''))).toBe(false)
+
+    const conflicted = buildReviewCompletionForSubmission(
+      { submissionId: 'sub-1', mappedFields: {}, isMapped: true },
+      [essay],
+      [review('Yes')]
+    )
+    expect(conflicted.reviewCompletion[0]).toMatchObject({ status: 'Needs Two Reviews', complete: false })
+
+    const clean = buildReviewCompletionForSubmission(
+      { submissionId: 'sub-1', mappedFields: {}, isMapped: true },
+      [essay],
+      [review('No')]
+    )
+    expect(clean.reviewCompletion[0]).toMatchObject({ status: 'Essay Scoring Complete', complete: true, required: true })
   })
 
   it('marks a mapped initial stage complete through its status rules', () => {

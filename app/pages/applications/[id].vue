@@ -27,7 +27,7 @@ interface ScoringConfig {
   gpaBonusPoints: number
   dpscdBonusPoints: number
   marygroveBonuses: { primary: number, secondary: number }
-  internalForm: { formId: string, fields: Record<string, InternalFieldMapping> }
+  internalForm: { formId: string, enabled: boolean, fields: Record<string, InternalFieldMapping> }
   gpaStatusLabels: Record<string, string>
   gpaImportSource: 'dpscd_api' | 'hs_upload'
 }
@@ -71,7 +71,7 @@ const emptyScoring = (): ScoringConfig => ({
   gpaBonusPoints: 5,
   dpscdBonusPoints: 10,
   marygroveBonuses: { primary: 10, secondary: 5 },
-  internalForm: { formId: '', fields: {} },
+  internalForm: { formId: '', enabled: true, fields: {} },
   gpaStatusLabels: {},
   gpaImportSource: 'dpscd_api'
 })
@@ -758,6 +758,11 @@ async function applyTemplate() {
                   {{ internalFormName || (state.scoring.internalForm.formId ? state.scoring.internalForm.formId : 'None — set by metadata sync from the project') }}
                 </div>
               </div>
+              <UCheckbox
+                v-model="state.scoring.internalForm.enabled"
+                label="Write scores to this form during score compilation"
+                :disabled="!state.scoring.internalForm.formId"
+              />
             </div>
             <p
               v-if="internalFormLoading"

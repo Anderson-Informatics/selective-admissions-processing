@@ -155,6 +155,10 @@ function isCompletedReview(review: RoutingReview): boolean {
   return Boolean(review.completedAt) || status === 'complete' || status === 'completed'
 }
 
+export function isConflictOfInterestReview(review: { mappedData?: Record<string, unknown> }): boolean {
+  return /^yes$/i.test(String(review.mappedData?.ConflictOfInterest ?? '').trim())
+}
+
 export function resolveReviews(reviews: RoutingReview[], stageId: string, scope = 'latestCompleted'): RoutingReview[] {
   const matching = reviews.filter(review => review.stageId === stageId)
   if (scope === 'any' || scope === 'all') return matching

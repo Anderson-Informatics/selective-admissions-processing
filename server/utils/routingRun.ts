@@ -12,7 +12,7 @@ import { normalizeRoutingConfig } from './routingConfig'
 import { applicantName, routingPreviewFilter } from './routingPreview'
 import { resolveSubmissionRound } from './cycleRounds'
 import { selectDpscdSnapshot } from './dpscdSnapshots'
-import { computeReviewCompletion, resolveGpa, routeSubmission, type ReviewCompletionResult, type ResolvedGpa, type RoutingContext, type RoutingDecision, type RoutingStage } from './routingEvaluator'
+import { computeReviewCompletion, isConflictOfInterestReview, resolveGpa, routeSubmission, type ReviewCompletionResult, type ResolvedGpa, type RoutingContext, type RoutingDecision, type RoutingStage } from './routingEvaluator'
 import { examSeasonYear, examSessionForSubmission, normalizeExamSchedulingConfig } from './examScheduling'
 
 export interface RoutingEvaluationOptions {
@@ -60,7 +60,7 @@ export function buildRoutingContext(
       hsptResultId: submission.hsptResultId,
       status: submission.status
     },
-    reviews: reviews.map(review => ({
+    reviews: reviews.filter(review => !isConflictOfInterestReview(review)).map(review => ({
       stageId: review.stageId,
       stageName: stages.find(stage => stage.stageId === review.stageId)?.name || review.stageName,
       status: review.status,
