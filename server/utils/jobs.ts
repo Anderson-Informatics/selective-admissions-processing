@@ -41,7 +41,7 @@ export const JOB_TYPES: { value: JobType, label: string }[] = [
   { value: 'exam_schedule_reschedule', label: 'Exam schedule — reschedule no-shows' },
   { value: 'editing_reminder_send', label: 'Editing follow-up — send reminders' },
   { value: 'bulk_label_apply', label: 'Bulk label apply' },
-  { value: 'gpa_documents_process', label: 'GPA documents — advisory analysis' }
+  { value: 'gpa_documents_process', label: 'GPA documents — completeness analysis' }
 ]
 
 interface HandlerResult {
@@ -423,43 +423,87 @@ const jobHandlers: Record<JobType, (job: HydratedDocument<Job>, context: JobCont
   gpa_documents_process: async (job, { setProgress, submittable }) => {
     const { processGpaDocumentsForSubmission } = await import('./gpaDocumentRun')
     const { SubmissionModel } = await import('../models/Submission')
+    const { GpaDocumentRunModel } = await import('../models/GpaDocumentRun')
     const dryRun = job.payload?.dryRun === true
-    const explicitIds = Array.isArray(job.payload?.submissionIds) ? job.payload.submissionIds.filter((id: unknown): id is string => typeof id === 'string') : []
+    const explicitIds = Array.isArray(job.payload?.submissionIds) ? [...new Set(job.payload.submissionIds.filter((id: unknown): id is string => typeof id === 'string'))] : []
     const submissionIds = explicitIds.length
       ? explicitIds
-      : (await SubmissionModel.find({ cycleId: job.cycleId }).select('submissionId').lean()).map(s => s.submissionId)
+      : (await SubmissionModel.find({ cycleId: job.cycleId }).select('submissionId').sort({ submissionId: 1 }).lean()).map(s => s.submissionId)
+
+    const batchSize = Math.max(1, Math.min(job.payload?.batchSize || 35, 60))
+    if (!job.parentJobId && submissionIds.length > batchSize) {
+      const batchCount = Math.ceil(submissionIds.length / batchSize)
+      const existingChildren = await JobModel.find({ parentJobId: job._id }).sort({ createdAt: 1 }).lean()
+      const existingIndexes = new Set(existingChildren.map(child => child.payload?.batchIndex))
+      const missingIndexes = Array.from({ length: batchCount }, (_, index) => index + 1).filter(index => !existingIndexes.has(index))
+      if (missingIndexes.length) {
+        await JobModel.insertMany(missingIndexes.map(index => ({
+          type: 'gpa_documents_process',
+          status: 'pending',
+          cycleId: job.cycleId,
+          createdBy: job.createdBy,
+          parentJobId: job._id,
+          payload: {
+            submissionIds: submissionIds.slice((index - 1) * batchSize, index * batchSize),
+            batchIndex: index,
+            batchCount,
+            submissionConcurrency: job.payload?.submissionConcurrency,
+            dryRun
+          },
+          progress: { phase: 'queued', total: submissionIds.slice((index - 1) * batchSize, index * batchSize).length, processed: 0, percent: 0, message: `Queued GPA document batch ${index} of ${batchCount}` }
+        })))
+      }
+      const children = await JobModel.find({ parentJobId: job._id }).sort({ createdAt: 1 }).lean()
+      return {
+        status: 'waiting',
+        result: {
+          total: submissionIds.length,
+          batchCount: children.length || batchCount,
+          batches: children.map((child, index) => ({ batchIndex: child.payload?.batchIndex ?? index + 1, childJobId: String(child._id), status: child.status, submissions: child.payload?.submissionIds?.length || 0 })),
+          dryRun
+        }
+      }
+    }
+
     const result = {
       total: submissionIds.length,
       processed: 0,
-      appearsComplete: 0,
-      likelyIncomplete: 0,
-      needsReview: 0,
+      readyForCalculation: 0,
+      incomplete: 0,
+      documentErrors: 0,
       skipped: 0,
       dryRun: dryRun === true,
-      submissions: [] as { submissionId: string, state: string, assessment?: string, issues: number, coreGpa?: number | null, skippedReason?: string }[]
+      submissions: [] as { submissionId: string, state: string, estimatedStatus?: string, filesProcessed?: number, totalAnnualGradesAvailable?: number, issues: number, skippedReason?: string }[]
     }
     await setProgress({ phase: 'processing', total: submissionIds.length, processed: 0, percent: 0, message: `Processing GPA documents for ${submissionIds.length} submissions` })
-    for (const submissionId of submissionIds) {
+    await mapWithConcurrency(submissionIds, Math.max(1, Math.min(job.payload?.submissionConcurrency || 1, 2)), async (submissionId) => {
       try {
-        const output = await processGpaDocumentsForSubmission({
-          cycleId: job.cycleId,
-          submissionId,
-          jobId: String(job._id),
-          dryRun,
-          submittable
-        })
+        const prior = !dryRun
+          ? await GpaDocumentRunModel.findOne({ cycleId: job.cycleId, submissionId, jobId: String(job._id), state: 'analyzed' }).select('completion issues').lean()
+          : null
+        const output = prior?.completion
+          ? { submissionId, state: 'analyzed' as const, completion: prior.completion, issues: prior.issues?.length || 0 }
+          : await processGpaDocumentsForSubmission({
+              cycleId: job.cycleId,
+              submissionId,
+              jobId: String(job._id),
+              dryRun,
+              submittable
+            })
         result.processed += 1
-        if (output.assessment === 'appears_complete') result.appearsComplete += 1
-        else if (output.assessment === 'needs_review') result.needsReview += 1
-        else if (output.assessment === 'likely_incomplete') result.likelyIncomplete += 1
+        const status = output.completion?.estimatedStatus
+        if (status === 'ready_for_calculation') result.readyForCalculation += 1
+        else if (status === 'document_errors') result.documentErrors += 1
+        else if (status === 'incomplete') result.incomplete += 1
         else if (output.state === 'skipped') result.skipped += 1
-        result.submissions.push({ submissionId, state: output.state, assessment: output.assessment, issues: output.issues, coreGpa: output.coreGpa ?? undefined, skippedReason: output.skippedReason })
+        result.submissions.push({ submissionId, state: output.state, estimatedStatus: status, filesProcessed: output.completion?.filesProcessed, totalAnnualGradesAvailable: output.completion?.totalAnnualGradesAvailable, issues: output.issues, skippedReason: output.skippedReason })
       } catch (error) {
         result.processed += 1
         result.submissions.push({ submissionId, state: 'error', issues: 0, skippedReason: (error as Error).message })
       }
       await setProgress({ processed: result.processed, message: `Processed ${result.processed} / ${result.total} submissions` })
-    }
+    })
+    result.submissions.sort((a, b) => submissionIds.indexOf(a.submissionId) - submissionIds.indexOf(b.submissionId))
     return { result }
   },
 

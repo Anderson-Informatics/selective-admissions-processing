@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import type { SelectItem, TableColumn } from '@nuxt/ui'
 import type { DecisionConfig } from '../../../server/utils/decisionConfig'
-import { DEFAULT_CORE_COURSE_MAP } from '../../../server/utils/gpaDocumentPolicy'
 import RoutingConfigEditor from '../../components/routing/RoutingConfigEditor.vue'
 import ReferenceSelect from '../../components/routing/ReferenceSelect.vue'
 import { copyRoutingConfig, unmappedCopiedReviewFields, type CopyScope, type RoutingConfig } from '../../components/routing/copyRoutingConfig'
@@ -26,14 +25,10 @@ interface GpaDocumentsConfig {
   uploadFieldIds: string[]
   requiredSchoolYears: string[]
   currentSchoolYear: string
-  currentYearRequiredRounds: string[]
+  currentYearExpectedCoverage: number
+  requiredTotalYears: number
   includeLabelPattern: string
   excludeLabelPattern: string
-  requiredCoverageYears: number
-  plusMinusEnabled: boolean
-  aPlusAs43: boolean
-  rollupSubscores: boolean
-  coreCourseMap: Record<string, string>
 }
 interface ScoringConfig {
   enabled: boolean
@@ -95,14 +90,10 @@ const emptyScoring = (): ScoringConfig => ({
     uploadFieldIds: [],
     requiredSchoolYears: ['2024-25', '2025-26'],
     currentSchoolYear: '2026-27',
-    currentYearRequiredRounds: [],
+    currentYearExpectedCoverage: 0.25,
+    requiredTotalYears: 1.5,
     includeLabelPattern: '',
-    excludeLabelPattern: '',
-    requiredCoverageYears: 1.5,
-    plusMinusEnabled: false,
-    aPlusAs43: true,
-    rollupSubscores: true,
-    coreCourseMap: {}
+    excludeLabelPattern: ''
   }
 })
 const decisionScoring = ref<DecisionConfig | null>(null)
@@ -150,32 +141,6 @@ function formatRoundDate(value?: string): string {
   return new Date(value).toISOString().split('T')[0] || ''
 }
 
-const GPA_COURSE_AREA_ITEMS: SelectItem[] = [
-  { label: 'ELA', value: 'ela' },
-  { label: 'Math', value: 'math' },
-  { label: 'Science', value: 'science' },
-  { label: 'Social studies', value: 'social' },
-  { label: 'Non-core', value: 'noncore' },
-  { label: 'Excluded (non-academic)', value: 'excluded' }
-]
-const GPA_AREA_LABELS: Record<string, string> = { ela: 'ELA', math: 'Math', science: 'Science', social: 'Social studies', noncore: 'Non-core', excluded: 'Excluded' }
-const gpaCourseMapRows = ref<{ name: string, area: string }[]>([])
-watch(gpaCourseMapRows, (rows) => {
-  const map: Record<string, string> = {}
-  for (const row of rows) {
-    const key = row.name.trim().toLowerCase().replace(/\s+/g, ' ')
-    if (key) map[key] = row.area
-  }
-  state.scoring.gpaDocuments.coreCourseMap = map
-}, { deep: true })
-const gpaCourseMapDefaults = computed(() => {
-  const groups: Record<string, string[]> = {}
-  for (const [name, area] of Object.entries(DEFAULT_CORE_COURSE_MAP)) {
-    (groups[area] ||= []).push(name)
-  }
-  return Object.entries(groups).map(([area, names]) => ({ area, names: names.sort() }))
-})
-
 watchEffect(() => {
   if (!application.value || state.stages.length) return
   state.name = application.value.name
@@ -194,7 +159,6 @@ watchEffect(() => {
   scoring.marygroveBonuses = { ...emptyScoring().marygroveBonuses, ...(application.value.scoring?.marygroveBonuses || {}) }
   scoring.gpaStatusLabels = { ...(application.value.scoring?.gpaStatusLabels || {}) }
   scoring.gpaDocuments = { ...emptyScoring().gpaDocuments, ...(application.value.scoring?.gpaDocuments || {}) }
-  gpaCourseMapRows.value = Object.entries(scoring.gpaDocuments.coreCourseMap || {}).map(([name, area]) => ({ name, area }))
   state.scoring = scoring
   state.placementPathway = application.value.placementPathway ?? 'none'
   decisionScoring.value = application.value.decisionScoring ? structuredClone(toRaw(application.value.decisionScoring)) : null
@@ -465,8 +429,6 @@ watch(() => application.value?.initialFormId, async (formId) => {
     gpaUploadFieldsLoading.value = false
   }
 }, { immediate: true })
-
-const gpaDocsRoundItems = computed<SelectItem[]>(() => state.rounds.map(round => ({ label: round.name || round.key, value: round.key })))
 
 function internalMapping(formFieldId: string): InternalFieldMapping {
   const mapping = state.scoring.internalForm.fields[formFieldId] as InternalFieldMapping | undefined
@@ -846,7 +808,7 @@ async function applyTemplate() {
                   GPA document processing
                 </h3>
                 <p class="text-sm text-muted">
-                  Advisory document completeness checks and machine GPA comparisons against human GPA Recording reviews. Results never change official GPA records, status, scores, labels, or routing.
+                  Advisory document completeness checks for prioritizing submissions that may need follow-up. Results never calculate GPA or change official GPA records, status, scores, labels, or routing.
                 </p>
               </div>
               <UCheckbox
@@ -884,7 +846,7 @@ async function applyTemplate() {
               </UFormField>
               <UFormField
                 label="Required school years"
-                help="School years whose grades must appear (e.g. 2024-25)."
+                help="Completed school years included in the evidence pool (e.g. 2024-25)."
               >
                 <UInputTags
                   v-model="state.scoring.gpaDocuments.requiredSchoolYears"
@@ -894,7 +856,7 @@ async function applyTemplate() {
               </UFormField>
               <UFormField
                 label="Current school year"
-                help="In-progress year (e.g. 2026-27); optional unless required for the rounds below."
+                help="In-progress year (e.g. 2026-27) included in the evidence pool."
               >
                 <UInput
                   v-model="state.scoring.gpaDocuments.currentSchoolYear"
@@ -903,57 +865,30 @@ async function applyTemplate() {
                 />
               </UFormField>
               <UFormField
-                label="Current year required in rounds"
-                help="Rounds where the in-progress school year must also appear."
-              >
-                <USelectMenu
-                  v-model="state.scoring.gpaDocuments.currentYearRequiredRounds"
-                  :items="gpaDocsRoundItems"
-                  value-key="value"
-                  multiple
-                  placeholder="Optional in all rounds"
-                  class="w-full"
-                />
-              </UFormField>
-              <UFormField
-                label="Required coverage (school years)"
-                help="Minimum years of core grades for a complete result (1.5 = 6 quarters / 3 semesters)."
+                label="Current year expected coverage"
+                help="How much of the in-progress school year should be available now."
               >
                 <UInput
-                  v-model.number="state.scoring.gpaDocuments.requiredCoverageYears"
+                  v-model.number="state.scoring.gpaDocuments.currentYearExpectedCoverage"
                   type="number"
                   step="0.25"
                   min="0.25"
-                  max="4"
+                  max="1"
                   class="w-full"
                 />
               </UFormField>
               <UFormField
-                label="Grade scale"
-                help="When on, A- = 3.7, B+ = 3.3, etc. When off, +/- grades flag for review."
+                label="Required total coverage (school years)"
+                help="Total school-year coverage needed for Ready for Calculation (1.5 = six quarters / three semesters)."
               >
-                <div class="space-y-2 pt-1">
-                  <UCheckbox
-                    v-model="state.scoring.gpaDocuments.plusMinusEnabled"
-                    label="Calculate +/- grades"
-                  />
-                  <UCheckbox
-                    v-model="state.scoring.gpaDocuments.aPlusAs43"
-                    :disabled="!state.scoring.gpaDocuments.plusMinusEnabled"
-                    label="Count A+ as 4.3 (off caps A+ at 4.0)"
-                  />
-                </div>
-              </UFormField>
-              <UFormField
-                label="Sub-scores"
-                help="Standards-based cards list sub-category grades under each subject (e.g. Reading/Writing under ELA). When on, sub-rows average into one subject grade per term; when off each row counts as its own course."
-              >
-                <div class="pt-1">
-                  <UCheckbox
-                    v-model="state.scoring.gpaDocuments.rollupSubscores"
-                    label="Average sub-scores into one subject grade per term"
-                  />
-                </div>
+                <UInput
+                  v-model.number="state.scoring.gpaDocuments.requiredTotalYears"
+                  type="number"
+                  step="0.25"
+                  min="0.25"
+                  max="3"
+                  class="w-full"
+                />
               </UFormField>
             </div>
             <details class="rounded border p-3 space-y-3">
@@ -982,64 +917,9 @@ async function applyTemplate() {
                   />
                 </UFormField>
               </div>
-              <div class="border-t pt-3 space-y-2">
-                <div>
-                  <div class="text-sm font-medium">
-                    Core course mappings
-                  </div>
-                  <p class="text-xs text-muted">
-                    Additions and overrides merged over the built-in map. Matching is containment-based (ELA 7 matches 'ela'); names not mapped to a core area or non-core flag for review.
-                  </p>
-                </div>
-                <div
-                  v-for="(row, i) in gpaCourseMapRows"
-                  :key="i"
-                  class="flex items-center gap-2"
-                >
-                  <UInput
-                    v-model="row.name"
-                    placeholder="Course name (e.g. world studies)"
-                    class="flex-1"
-                  />
-                  <USelect
-                    v-model="row.area"
-                    :items="GPA_COURSE_AREA_ITEMS"
-                    value-key="value"
-                    class="w-40"
-                  />
-                  <UButton
-                    icon="i-lucide-x"
-                    color="neutral"
-                    variant="ghost"
-                    @click="gpaCourseMapRows.splice(i, 1)"
-                  />
-                </div>
-                <UButton
-                  label="Add mapping"
-                  icon="i-lucide-plus"
-                  size="xs"
-                  color="neutral"
-                  variant="outline"
-                  @click="gpaCourseMapRows.push({ name: '', area: 'noncore' })"
-                />
-                <details class="text-sm">
-                  <summary class="cursor-pointer text-muted">
-                    Built-in defaults ({{ Object.keys(DEFAULT_CORE_COURSE_MAP).length }} names)
-                  </summary>
-                  <div
-                    v-for="group in gpaCourseMapDefaults"
-                    :key="group.area"
-                    class="pt-2"
-                  >
-                    <div class="text-xs font-medium">
-                      {{ GPA_AREA_LABELS[group.area] || group.area }}
-                    </div>
-                    <p class="text-xs text-muted">
-                      {{ group.names.join(', ') }}
-                    </p>
-                  </div>
-                </details>
-              </div>
+              <p class="text-xs text-muted border-t pt-3">
+                Coverage supports annual, semester, trimester, and quarter grading systems. The model reports period coverage; the server merges it and never calculates GPA.
+              </p>
             </details>
           </div>
           <div class="border-t pt-4 space-y-3">

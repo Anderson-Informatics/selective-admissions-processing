@@ -25,7 +25,7 @@ interface CandidateRow {
   hasIncludeLabel: boolean
   hasExcludeLabel: boolean
   gpaStatus?: string
-  latestRun?: { state: string, assessment?: string, revision: number, coreGpa?: number | null, updatedAt?: Date }
+  latestRun?: { state: string, estimatedStatus?: string, revision: number, filesProcessed?: number, totalAnnualGradesAvailable?: number, updatedAt?: Date }
 }
 
 export default defineEventHandler(async (event) => {
@@ -71,15 +71,21 @@ export default defineEventHandler(async (event) => {
   }
 
   // Latest run per submission.
-  const latestRuns = new Map<string, { state: string, assessment?: string, revision: number, coreGpa?: number | null, updatedAt?: Date }>()
+  const latestRuns = new Map<string, CandidateRow['latestRun']>()
   const runRows = await GpaDocumentRunModel.aggregate([
     { $match: { cycleId } },
     { $sort: { revision: -1 } },
-    { $group: { _id: '$submissionId', state: { $first: '$state' }, revision: { $first: '$revision' }, assessment: { $first: '$assessment.outcome' }, results: { $first: '$results' }, updatedAt: { $first: '$updatedAt' } } }
+    { $group: { _id: '$submissionId', state: { $first: '$state' }, revision: { $first: '$revision' }, completion: { $first: '$completion' }, updatedAt: { $first: '$updatedAt' } } }
   ])
   for (const row of runRows) {
-    const core = (row.results || []).find((r: { scope: string }) => r.scope === 'core')
-    latestRuns.set(row._id, { state: row.state, assessment: row.assessment, revision: row.revision, coreGpa: core?.value ?? null, updatedAt: row.updatedAt })
+    latestRuns.set(row._id, {
+      state: row.state,
+      estimatedStatus: row.completion?.estimatedStatus,
+      revision: row.revision,
+      filesProcessed: row.completion?.filesProcessed,
+      totalAnnualGradesAvailable: row.completion?.totalAnnualGradesAvailable,
+      updatedAt: row.updatedAt
+    })
   }
 
   const records: CandidateRow[] = []

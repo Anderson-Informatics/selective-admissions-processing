@@ -48,6 +48,7 @@ export default defineEventHandler(async (event) => {
       throw createError({ statusCode: 400, statusMessage: 'Invalid GPA document scope or dry-run setting' })
     }
     body.payload = { submissionIds: Array.isArray(payload.submissionIds) ? payload.submissionIds : undefined, dryRun: payload.dryRun === true }
+    if (await hasConflictingJob(body.type, body.cycleId)) throw createError({ statusCode: 409, statusMessage: 'A GPA document processing job is already in progress for this cycle' })
   }
 
   if (body.type === 'gpa_status_label_sync') {

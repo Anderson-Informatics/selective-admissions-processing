@@ -3,44 +3,66 @@ import type { SelectItem, TableColumn } from '@nuxt/ui'
 
 interface Cycle { _id: string, year: string, name: string, active: boolean }
 
-interface Assessment { outcome: string, reasons: string[], coverageYears: number, requiredCoverageYears: number }
-interface Comparison { machineGpa: number | null, humanGpa: number | null, difference: number | null, absoluteDifference: number | null, reviewId?: string, completedAt?: string, unavailableReason?: string }
+interface YearCheck {
+  fileId: string
+  fileName: string
+  schoolYear: string
+  gradesPresent: boolean
+  nameMatch: boolean
+  schoolPresent: boolean
+  annualGradesAvailable: number
+  coverage: number
+  targetCoverage: number
+}
+
+interface YearSummary {
+  schoolYear: string
+  fileNames: string[]
+  gradesPresent: boolean
+  nameMatch: boolean
+  schoolPresent: boolean
+  annualGradesAvailable: number
+  coverage: number
+  targetCoverage: number
+}
+
+interface Completion {
+  studentName?: string
+  filesProcessed: number
+  totalYearsAvailable: number
+  requiredTotalYears: number
+  totalAnnualGradesAvailable: number
+  estimatedStatus: 'ready_for_calculation' | 'incomplete' | 'document_errors'
+  missingSchoolYears: string[]
+  partialSchoolYears: string[]
+  reasons: string[]
+  yearChecks: YearCheck[]
+  yearSummaries: YearSummary[]
+}
 
 interface RunRow {
-  assessment?: Assessment
-  comparison?: Comparison
   _id: string
   submissionId: string
   submissionIdInt?: number
   state: string
   revision: number
+  completion?: Completion
   extraction?: { studentName?: string, schoolName?: string }
-  results?: { scope: string, value?: number | null, coverageYears?: number, complete?: boolean }[]
   issues?: { code: string, severity: string }[]
   updatedAt?: string
 }
 
-interface RunDoc {
-  assessment?: Assessment
-  decisions?: { action: string, actor: string, rationale?: string, at: string }[]
-  _id: string
-  submissionId: string
-  submissionIdInt?: number
-  state: string
-  revision: number
+interface RunDoc extends Omit<RunRow, 'issues' | 'extraction'> {
   extraction?: Record<string, unknown>
-  results?: { scope: string, method?: string, value?: number | null, coverageYears?: number, complete?: boolean }[]
   issues?: { code: string, severity: string, message?: string, fileId?: string }[]
-  printedGpas?: { label: string, value: number, scale?: number, weighted?: boolean, schoolYear?: string }[]
-  courses?: Record<string, unknown>[]
   files?: { entryId: string, fileId: string, fileName: string, fileSizeBytes?: number }[]
+  decisions?: { action: string, actor: string, rationale?: string, at: string }[]
 }
 
 interface RunDetail {
   run: RunDoc
   submission?: { submissionIdInt?: number, mappedFields?: Record<string, string> }
-  comparison?: Comparison
-  revisions?: { _id: string, revision: number, state: string, createdAt: string, decisions: { at: string, actor: string, action: string, rationale?: string }[] }[]
+  revisions?: { _id: string, revision: number, state: string, completion?: { estimatedStatus?: string }, createdAt: string, decisions: { at: string, actor: string, action: string, rationale?: string }[] }[]
 }
 
 const { data: cycles } = await useFetch<Cycle[]>('/api/cycles')
@@ -58,19 +80,19 @@ const tabItems = [
   { label: 'Candidates', value: 'candidates' }
 ]
 
-const stateItems: SelectItem[] = [
-  { label: 'Needs review', value: 'needs_review' },
-  { label: 'Likely incomplete', value: 'likely_incomplete' },
-  { label: 'Appears complete', value: 'appears_complete' },
-  { label: 'All assessments', value: 'all' }
+const statusItems: SelectItem[] = [
+  { label: 'Document errors', value: 'document_errors' },
+  { label: 'Incomplete', value: 'incomplete' },
+  { label: 'Ready for calculation', value: 'ready_for_calculation' },
+  { label: 'All statuses', value: 'all' }
 ]
-const selectedState = ref('needs_review')
+const selectedStatus = ref('document_errors')
 const searchInput = ref('')
 const search = ref('')
 const page = ref(1)
 const limit = 50
 
-watch([selectedCycleId, selectedState, search], () => {
+watch([selectedCycleId, selectedStatus, search], () => {
   page.value = 1
 })
 
@@ -85,47 +107,82 @@ const { data, status, refresh } = useAsyncData<{
     signal,
     query: {
       cycleId: selectedCycleId.value,
-      assessment: selectedState.value === 'all' ? '' : selectedState.value,
+      status: selectedStatus.value === 'all' ? '' : selectedStatus.value,
       search: search.value,
       page: page.value,
       limit
     }
   })
-}, { watch: [selectedCycleId, selectedState, search, page] })
+}, { watch: [selectedCycleId, selectedStatus, search, page] })
 
-const stateColors: Record<string, string> = {
-  appears_complete: 'success', likely_incomplete: 'error', needs_review: 'warning', stale: 'neutral', error: 'error', analyzed: 'info', processing: 'info'
+const exportUrl = computed(() => selectedCycleId.value
+  ? `/api/gpa/documents/export?cycleId=${encodeURIComponent(selectedCycleId.value)}`
+  : '')
+const processedCount = computed(() => Object.values(data.value?.counts || {}).reduce((sum, count) => sum + count, 0))
+
+const statusColors: Record<string, string> = {
+  ready_for_calculation: 'success', incomplete: 'warning', document_errors: 'error', stale: 'neutral', error: 'error', analyzed: 'info', processing: 'info'
 }
-const assessmentLabel = (value?: string) => ({ appears_complete: 'Appears complete', likely_incomplete: 'Likely incomplete', needs_review: 'Needs review' }[value || ''] || 'Legacy / not assessed')
-const displayGpa = (value?: number | null) => value == null ? '—' : value.toFixed(3)
+const statusLabel = (value?: string) => ({ ready_for_calculation: 'Ready for Calculation', incomplete: 'Incomplete', document_errors: 'Document Errors' }[value || ''] || 'Legacy / not assessed')
+const percent = (value?: number | null) => value == null ? '—' : `${value.toFixed(value % 1 ? 1 : 0)}%`
+const years = (value?: string[]) => value?.length ? value.join(', ') : '—'
 
 const columns: TableColumn<RunRow>[] = [
   { accessorKey: 'submissionIdInt', header: 'Sub ID' },
-  { accessorKey: 'extraction.studentName', header: 'Student (document)' },
-  { accessorKey: 'state', header: 'Advisory assessment' },
-  { accessorKey: 'core', header: 'Machine core GPA' },
-  { id: 'human', header: 'Human GPA' },
-  { id: 'difference', header: 'Machine − human' },
-  { accessorKey: 'coverage', header: 'Coverage' },
+  { id: 'student', header: 'Student (document)' },
+  { accessorKey: 'status', header: 'Estimated status' },
+  { accessorKey: 'filesProcessed', header: 'Files' },
+  { accessorKey: 'total', header: 'Total grades available' },
+  { accessorKey: 'missing', header: 'Missing / partial years' },
   { accessorKey: 'issues', header: 'Issues' },
   { accessorKey: 'revision', header: 'Rev' },
   { accessorKey: 'updatedAt', header: 'Updated' }
 ]
 
-function coreGpa(row: RunRow) {
-  const core = row.results?.find(r => r.scope === 'core')
-  return core?.value != null ? core.value.toFixed(2) : '—'
-}
-function coverage(row: RunRow) {
-  const core = row.results?.find(r => r.scope === 'core')
-  return core?.coverageYears != null ? `${core.coverageYears.toFixed(2)} yr` : '—'
-}
 function issueSummary(row: RunRow) {
   const issues = row.issues || []
   const blocking = issues.filter(i => i.severity === 'blocking').length
   const warnings = issues.filter(i => i.severity === 'warning').length
   if (!issues.length) return '—'
-  return [blocking ? `${blocking} blocking` : '', warnings ? `${warnings} warning` : ''].filter(Boolean).join(', ')
+  return [blocking ? `${blocking} error` : '', warnings ? `${warnings} warning` : ''].filter(Boolean).join(', ')
+}
+
+function yearSummary(row: RunRow) {
+  const completion = row.completion
+  if (!completion) return '—'
+  const missing = completion.missingSchoolYears.length ? `missing ${completion.missingSchoolYears.join(', ')}` : ''
+  const partial = completion.partialSchoolYears.length ? `partial ${completion.partialSchoolYears.join(', ')}` : ''
+  return [missing, partial].filter(Boolean).join('; ') || '—'
+}
+
+function displayedYearSummaries(completion?: Completion): YearSummary[] {
+  if (completion?.yearSummaries?.length) return completion.yearSummaries
+  const grouped = new Map<string, YearSummary>()
+  for (const check of completion?.yearChecks || []) {
+    const existing = grouped.get(check.schoolYear)
+    if (!existing) {
+      grouped.set(check.schoolYear, {
+        schoolYear: check.schoolYear,
+        fileNames: check.gradesPresent ? [check.fileName] : [],
+        gradesPresent: check.gradesPresent,
+        nameMatch: check.gradesPresent && check.nameMatch,
+        schoolPresent: check.gradesPresent && check.schoolPresent,
+        annualGradesAvailable: check.annualGradesAvailable,
+        coverage: check.coverage,
+        targetCoverage: check.targetCoverage
+      })
+      continue
+    }
+    if (check.gradesPresent && !existing.fileNames.includes(check.fileName)) existing.fileNames.push(check.fileName)
+    existing.gradesPresent ||= check.gradesPresent
+    existing.nameMatch = existing.gradesPresent && (existing.nameMatch || check.nameMatch)
+    existing.schoolPresent = existing.gradesPresent && (existing.schoolPresent || check.schoolPresent)
+    if (check.coverage > existing.coverage) {
+      existing.coverage = check.coverage
+      existing.annualGradesAvailable = check.annualGradesAvailable
+    }
+  }
+  return [...grouped.values()]
 }
 
 // ---------------------------------------------------------------------------
@@ -186,7 +243,7 @@ interface CandidateRow {
   reasons: string[]
   fileCount: number
   gpaStatus?: string
-  latestRun?: { state: string, assessment?: string, revision: number, coreGpa?: number | null, updatedAt?: string }
+  latestRun?: { state: string, estimatedStatus?: string, revision: number, filesProcessed?: number, totalAnnualGradesAvailable?: number, updatedAt?: string }
 }
 
 const candidateSearchInput = ref('')
@@ -276,8 +333,8 @@ function scopeLabel(row: CandidateRow) {
     />
 
     <UAlert
-      title="Advisory only"
-      description="Document findings and machine GPA comparisons never change official GPA records, completeness status, scores, labels, or routing. Appears complete is not a verification of document validity."
+      title="Document completeness only"
+      description="This queue estimates whether uploaded academic documents contain enough grade evidence for later GPA calculation. It never calculates GPA or changes official GPA records, status, scores, labels, routing, or internal forms."
       color="info"
       variant="subtle"
     />
@@ -295,9 +352,9 @@ function scopeLabel(row: CandidateRow) {
       />
       <template v-if="activeTab === 'queue'">
         <USelect
-          v-model="selectedState"
-          :items="stateItems"
-          class="w-48"
+          v-model="selectedStatus"
+          :items="statusItems"
+          class="w-56"
         />
         <UInput
           v-model="searchInput"
@@ -314,6 +371,16 @@ function scopeLabel(row: CandidateRow) {
           variant="soft"
           icon="i-lucide-refresh-cw"
           @click="refresh()"
+        />
+        <UButton
+          label="Export XLSX"
+          icon="i-lucide-download"
+          color="neutral"
+          variant="outline"
+          :to="exportUrl"
+          external
+          download
+          :disabled="!exportUrl || !processedCount"
         />
       </template>
       <template v-else>
@@ -361,10 +428,10 @@ function scopeLabel(row: CandidateRow) {
       <UBadge
         v-for="(count, state) in data.counts"
         :key="state"
-        :color="(stateColors[state] as any) || 'neutral'"
+        :color="(statusColors[state] as any) || 'neutral'"
         variant="subtle"
       >
-        {{ assessmentLabel(String(state)) }}: {{ count }}
+        {{ statusLabel(String(state)) }}: {{ count }}
       </UBadge>
     </div>
 
@@ -375,25 +442,25 @@ function scopeLabel(row: CandidateRow) {
       :loading="status === 'pending'"
       @select="(_e, row) => openDetail(row.original)"
     >
-      <template #state-cell="{ row }">
+      <template #student-cell="{ row }">
+        {{ row.original.completion?.studentName || row.original.extraction?.studentName || '—' }}
+      </template>
+      <template #status-cell="{ row }">
         <UBadge
-          :color="(stateColors[row.original.assessment?.outcome || ''] as any) || 'neutral'"
+          :color="(statusColors[row.original.completion?.estimatedStatus || ''] as any) || 'neutral'"
           variant="subtle"
         >
-          {{ assessmentLabel(row.original.assessment?.outcome) }}{{ row.original.state === 'stale' ? ' (stale)' : '' }}
+          {{ statusLabel(row.original.completion?.estimatedStatus) }}{{ row.original.state === 'stale' ? ' (stale)' : '' }}
         </UBadge>
       </template>
-      <template #core-cell="{ row }">
-        {{ coreGpa(row.original) }}
+      <template #filesProcessed-cell="{ row }">
+        {{ row.original.completion?.filesProcessed ?? '—' }}
       </template>
-      <template #human-cell="{ row }">
-        {{ displayGpa(row.original.comparison?.humanGpa) }}
+      <template #total-cell="{ row }">
+        {{ percent(row.original.completion?.totalAnnualGradesAvailable) }}
       </template>
-      <template #difference-cell="{ row }">
-        {{ displayGpa(row.original.comparison?.difference) }}
-      </template>
-      <template #coverage-cell="{ row }">
-        {{ coverage(row.original) }}
+      <template #missing-cell="{ row }">
+        {{ yearSummary(row.original) }}
       </template>
       <template #issues-cell="{ row }">
         {{ issueSummary(row.original) }}
@@ -438,10 +505,10 @@ function scopeLabel(row: CandidateRow) {
       <template #latestRun-cell="{ row }">
         <UBadge
           v-if="row.original.latestRun"
-          :color="(stateColors[row.original.latestRun.state] as any) || 'neutral'"
+          :color="(statusColors[row.original.latestRun.estimatedStatus || row.original.latestRun.state] as any) || 'neutral'"
           variant="subtle"
         >
-          {{ assessmentLabel(row.original.latestRun.assessment) }} (rev {{ row.original.latestRun.revision }})
+          {{ statusLabel(row.original.latestRun.estimatedStatus) }} (rev {{ row.original.latestRun.revision }})
         </UBadge>
         <span
           v-else
@@ -476,8 +543,8 @@ function scopeLabel(row: CandidateRow) {
 
     <USlideover
       v-model:open="detailOpen"
-      :ui="{ content: 'w-full sm:max-w-3xl' }"
-      title="GPA document review"
+      :ui="{ content: 'w-full sm:max-w-4xl' }"
+      title="GPA document completeness"
     >
       <template #body>
         <div
@@ -493,36 +560,90 @@ function scopeLabel(row: CandidateRow) {
           <section class="grid grid-cols-2 gap-3 text-sm">
             <div><span class="text-muted">Submission:</span> {{ detail.run.submissionIdInt || detail.run.submissionId }}</div>
             <div><span class="text-muted">Applicant:</span> {{ detail.submission?.mappedFields?.FullName || [detail.submission?.mappedFields?.FirstName, detail.submission?.mappedFields?.LastName].filter(Boolean).join(' ') }}</div>
-            <div><span class="text-muted">Doc student:</span> {{ detail.run.extraction?.studentName || '—' }}</div>
-            <div><span class="text-muted">Doc school:</span> {{ detail.run.extraction?.schoolName || '—' }}</div>
-            <div><span class="text-muted">Doc grade level:</span> {{ detail.run.extraction?.gradeLevel || '—' }}</div>
-            <div><span class="text-muted">Document type:</span> {{ detail.run.extraction?.documentType || '—' }}</div>
+            <div><span class="text-muted">Student Name:</span> {{ detail.run.completion?.studentName || detail.run.extraction?.studentName || '—' }}</div>
+            <div><span class="text-muted">Files Processed:</span> {{ detail.run.completion?.filesProcessed ?? '—' }}</div>
+            <div><span class="text-muted">Estimated Completion Status:</span> {{ statusLabel(detail.run.completion?.estimatedStatus) }} ({{ detail.run.state }})</div>
+            <div><span class="text-muted">Total Annual Grades Available:</span> {{ percent(detail.run.completion?.totalAnnualGradesAvailable) }}</div>
+            <div><span class="text-muted">Total coverage:</span> {{ detail.run.completion?.totalYearsAvailable ?? '—' }} / {{ detail.run.completion?.requiredTotalYears ?? '—' }} school years</div>
             <div><span class="text-muted">Provider:</span> {{ detail.run.extraction?.provider }} {{ detail.run.extraction?.model }}</div>
-            <div><span class="text-muted">Advisory assessment:</span> {{ assessmentLabel(detail.run.assessment?.outcome) }} ({{ detail.run.state }})</div>
-            <div><span class="text-muted">Machine core GPA:</span> {{ displayGpa(detail.comparison?.machineGpa) }}</div>
-            <div><span class="text-muted">Human GPA Recording:</span> {{ displayGpa(detail.comparison?.humanGpa) }}</div>
-            <div><span class="text-muted">Machine − human:</span> {{ displayGpa(detail.comparison?.difference) }} (absolute {{ displayGpa(detail.comparison?.absoluteDifference) }})</div>
-            <div><span class="text-muted">Human review:</span> {{ detail.comparison?.reviewId || '—' }} · {{ detail.comparison?.completedAt || 'No completion date' }}</div>
             <div><span class="text-muted">Extracted:</span> {{ detail.run.extraction?.completedAt || '—' }}</div>
-            <div v-if="detail.comparison?.unavailableReason">
-              {{ detail.comparison.unavailableReason }}
-            </div>
-            <div><span class="text-muted">Document coverage:</span> {{ detail.run.assessment?.coverageYears ?? '—' }} / {{ detail.run.assessment?.requiredCoverageYears ?? '—' }} years</div>
           </section>
+
+          <UAlert
+            v-if="detail.run.completion?.missingSchoolYears.length"
+            title="Missing school-year evidence"
+            :description="`No processed file contains grades for ${years(detail.run.completion.missingSchoolYears)}.`"
+            color="warning"
+            variant="subtle"
+          />
+          <UAlert
+            v-if="detail.run.completion?.partialSchoolYears.length"
+            title="Partial school-year evidence"
+            :description="`Expected coverage is incomplete for ${years(detail.run.completion.partialSchoolYears)}.`"
+            color="info"
+            variant="subtle"
+          />
 
           <section>
             <h3 class="font-semibold mb-2">
-              Results
+              School-year checks
             </h3>
-            <div
-              v-for="result in detail.run.results"
-              :key="result.scope"
-              class="text-sm border rounded p-2 mb-1"
-            >
-              <b>{{ result.scope }}</b>: {{ result.value != null ? result.value.toFixed(3) : '—' }}
-              · method {{ result.method || '—' }} · coverage {{ result.coverageYears?.toFixed(2) }} yr
-              · {{ result.complete ? 'coverage threshold met' : 'coverage threshold not met' }} (advisory; see calculation caveats below)
-            </div>
+            <table class="w-full text-xs border-collapse">
+              <thead>
+                <tr class="text-left text-muted">
+                  <th class="p-1">
+                    File Name
+                  </th>
+                  <th class="p-1">
+                    School Year
+                  </th>
+                  <th class="p-1">
+                    Grades Present
+                  </th>
+                  <th class="p-1">
+                    Name Match
+                  </th>
+                  <th class="p-1">
+                    School Present
+                  </th>
+                  <th class="p-1">
+                    Annual Grades Available
+                  </th>
+                  <th class="p-1">
+                    Expected coverage
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  v-for="check in displayedYearSummaries(detail.run.completion)"
+                  :key="check.schoolYear"
+                  class="border-t"
+                >
+                  <td class="p-1">
+                    {{ check.fileNames.length ? check.fileNames.join(', ') : '—' }}
+                  </td>
+                  <td class="p-1">
+                    {{ check.schoolYear }}
+                  </td>
+                  <td class="p-1">
+                    {{ check.gradesPresent ? 'Yes' : 'No' }}
+                  </td>
+                  <td class="p-1">
+                    {{ check.nameMatch ? 'Yes' : 'No' }}
+                  </td>
+                  <td class="p-1">
+                    {{ check.schoolPresent ? 'Yes' : 'No' }}
+                  </td>
+                  <td class="p-1">
+                    {{ percent(check.annualGradesAvailable) }}
+                  </td>
+                  <td class="p-1">
+                    {{ percent((check.targetCoverage || 0) * 100) }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
           </section>
 
           <section v-if="detail.run.issues?.length">
@@ -542,151 +663,6 @@ function scopeLabel(row: CandidateRow) {
               </UBadge>
               <span><code class="text-xs">{{ item.code }}</code> — {{ item.message }}{{ item.fileId ? ` (file ${item.fileId})` : '' }}</span>
             </div>
-          </section>
-
-          <section v-if="detail.run.printedGpas?.length">
-            <h3 class="font-semibold mb-2">
-              Printed GPA candidates
-            </h3>
-            <div
-              v-for="(g, i) in detail.run.printedGpas"
-              :key="i"
-              class="text-sm"
-            >
-              {{ g.label }}: {{ g.value }}{{ g.scale ? ` / ${g.scale}` : '' }}{{ g.weighted ? ' (weighted)' : '' }}{{ g.schoolYear ? ` · ${g.schoolYear}` : '' }}
-            </div>
-          </section>
-
-          <section>
-            <h3 class="font-semibold mb-2">
-              Counted course rows ({{ detail.run.courses?.filter(c => c.includeTotal).length || 0 }})
-            </h3>
-            <table class="w-full text-xs border-collapse">
-              <thead>
-                <tr class="text-left text-muted">
-                  <th class="p-1">
-                    Course
-                  </th><th class="p-1">
-                    Year
-                  </th><th class="p-1">
-                    Lvl
-                  </th><th class="p-1">
-                    Term
-                  </th><th class="p-1">
-                    Grade
-                  </th><th class="p-1">
-                    Pts
-                  </th><th class="p-1">
-                    Wt
-                  </th><th class="p-1">
-                    Class
-                  </th><th class="p-1">
-                    Core
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr
-                  v-for="(c, i) in detail.run.courses?.filter(c => c.includeTotal)"
-                  :key="i"
-                  class="border-t"
-                >
-                  <td class="p-1">
-                    {{ c.name }}
-                  </td>
-                  <td class="p-1">
-                    {{ c.schoolYear || '—' }}
-                  </td>
-                  <td class="p-1">
-                    {{ c.gradeLevel ?? '—' }}
-                  </td>
-                  <td class="p-1">
-                    {{ c.termLabel || c.term || '—' }}
-                  </td>
-                  <td class="p-1">
-                    {{ c.gradeLetter || c.gradeRaw || '—' }}
-                  </td>
-                  <td class="p-1">
-                    {{ c.gradePoints ?? '—' }}
-                  </td>
-                  <td class="p-1">
-                    {{ typeof c.weight === 'number' ? c.weight.toFixed(2) : '—' }}
-                  </td>
-                  <td class="p-1">
-                    {{ c.classification || '—' }}
-                  </td>
-                  <td class="p-1">
-                    {{ c.includeCore ? 'Yes' : 'No' }}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </section>
-
-          <section>
-            <h3 class="font-semibold mb-2">
-              All extracted course rows ({{ detail.run.courses?.length || 0 }})
-            </h3>
-            <table class="w-full text-xs border-collapse">
-              <thead>
-                <tr class="text-left text-muted">
-                  <th class="p-1">
-                    Course
-                  </th><th class="p-1">
-                    Year
-                  </th><th class="p-1">
-                    Lvl
-                  </th><th class="p-1">
-                    Term
-                  </th><th class="p-1">
-                    Grade
-                  </th><th class="p-1">
-                    Pts
-                  </th><th class="p-1">
-                    Wt
-                  </th><th class="p-1">
-                    Class
-                  </th><th class="p-1">
-                    Note
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr
-                  v-for="(c, i) in detail.run.courses"
-                  :key="i"
-                  class="border-t"
-                >
-                  <td class="p-1">
-                    {{ c.name }}
-                  </td>
-                  <td class="p-1">
-                    {{ c.schoolYear || '—' }}
-                  </td>
-                  <td class="p-1">
-                    {{ c.gradeLevel ?? '—' }}
-                  </td>
-                  <td class="p-1">
-                    {{ c.termLabel || c.term || '—' }}
-                  </td>
-                  <td class="p-1">
-                    {{ c.gradeLetter || c.gradeRaw || '—' }}
-                  </td>
-                  <td class="p-1">
-                    {{ c.gradePoints ?? '—' }}
-                  </td>
-                  <td class="p-1">
-                    {{ typeof c.weight === 'number' ? c.weight.toFixed(2) : '—' }}
-                  </td>
-                  <td class="p-1">
-                    {{ c.classification || '—' }}
-                  </td>
-                  <td class="p-1 text-muted">
-                    {{ c.excludeReason || (c.duplicate ? 'duplicate' : '') }}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
           </section>
 
           <section>
@@ -719,7 +695,7 @@ function scopeLabel(row: CandidateRow) {
               :key="String(revision._id)"
               class="text-sm border rounded p-2"
             >
-              Revision {{ revision.revision }} · {{ revision.state }} · {{ revision.createdAt }}
+              Revision {{ revision.revision }} · {{ statusLabel(revision.completion?.estimatedStatus || revision.state) }} · {{ revision.createdAt }}
               <div
                 v-for="(note, i) in revision.decisions"
                 :key="i"

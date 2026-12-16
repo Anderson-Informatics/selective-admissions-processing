@@ -107,4 +107,19 @@ describe('job worker', () => {
       progress: expect.objectContaining({ processed: 1, total: 2, percent: 50 }), completedAt: expect.any(Date)
     }) })
   })
+
+  it('aggregates GPA document child batches into one parent result', async () => {
+    vi.spyOn(JobModel, 'findById').mockReturnValue({ lean: async () => ({ type: 'gpa_documents_process', payload: { dryRun: false }, result: { total: 70 } }) } as never)
+    vi.spyOn(JobModel, 'find').mockReturnValue({ sort: () => ({ lean: async () => [
+      { _id: 'child-1', status: 'completed', payload: { batchIndex: 1, submissionIds: ['a'] }, result: { total: 35, processed: 35, readyForCalculation: 10, incomplete: 20, documentErrors: 5, skipped: 0, submissions: [] } },
+      { _id: 'child-2', status: 'completed', payload: { batchIndex: 2, submissionIds: ['b'] }, result: { total: 35, processed: 35, readyForCalculation: 15, incomplete: 15, documentErrors: 4, skipped: 1, submissions: [{ submissionId: 'bad', state: 'error', skippedReason: 'provider failed' }] } }
+    ] }) } as never)
+    await updateParentJob('parent-1')
+    expect(JobModel.findByIdAndUpdate).toHaveBeenCalledWith('parent-1', { $set: expect.objectContaining({
+      status: 'completed',
+      result: expect.objectContaining({ total: 70, processed: 70, readyForCalculation: 25, incomplete: 35, documentErrors: 9, skipped: 1, errors: [{ batchIndex: 2, submissionId: 'bad', state: 'error', skippedReason: 'provider failed' }] }),
+      progress: expect.objectContaining({ processed: 70, total: 70, percent: 100 }),
+      completedAt: expect.any(Date)
+    }) })
+  })
 })

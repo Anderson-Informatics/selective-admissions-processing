@@ -1,22 +1,20 @@
 import { MetadataModel } from '../models/Metadata'
 import { ApplicationModel } from '../models/Application'
 import { SubmissionModel } from '../models/Submission'
-import { GpaDocumentRunModel, type GpaDocumentRun, type GpaDocumentIssue } from '../models/GpaDocumentRun'
-import { loadGpaFileRefs, stageFile } from './gpaDocumentFiles'
-import { calculateGpaDocument, assessGpaDocuments, type ApplicantIdentity } from './gpaDocumentCalculation'
-import { getGpaDocumentsPolicy, POLICY_VERSION, type GpaDocumentsPolicy } from './gpaDocumentPolicy'
-import { providerFromRuntimeConfig, type GpaExtractionProvider } from './gpaDocumentExtraction'
+import { GpaDocumentRunModel, type GpaDocumentRun, type GpaDocumentIssue, type GpaDocumentCompletion, type GpaDocumentFileRef } from '../models/GpaDocumentRun'
+import { loadGpaFileRefs, stageFile, type StagedFile } from './gpaDocumentFiles'
+import { assessGpaDocumentCompleteness, type ApplicantIdentity } from './gpaDocumentCompleteness'
+import { expectedSchoolYearRules, getGpaDocumentsPolicy, POLICY_VERSION, type GpaDocumentsPolicy } from './gpaDocumentPolicy'
+import { providerFromRuntimeConfig, type DocumentExtraction, type GpaExtractionProvider } from './gpaDocumentExtraction'
 import { recordDisclosure } from './disclosureAudit'
 import { isWithdrawnSubmission } from './submissionStatus'
-import { resolveSubmissionRound } from './cycleRounds'
 import type { SubmittableClientConfig } from './submittable'
 
 // ---------------------------------------------------------------------------
-// Per-submission GPA document processing orchestration.
-// discover → download (bounded) → audit → extract → calculate → persist.
-// Writes advisory evidence and calculations to GpaDocumentRun only.
-// Never changes official GPA records, completion, or scores. Never performs
-// routing moves, messages, or Submittable write-back.
+// Per-submission GPA document completeness orchestration.
+// discover → download (bounded) → audit → extract coverage → assess → persist.
+// Writes advisory completeness evidence to GpaDocumentRun only. Never changes
+// official GPA records, completion, scores, routing, messages, or write-back.
 // ---------------------------------------------------------------------------
 
 export async function resolveGpaDocumentLabelIds(policy: GpaDocumentsPolicy) {
@@ -35,6 +33,18 @@ function applicantIdentity(mappedFields: Record<string, unknown>): ApplicantIden
   }
 }
 
+async function mapLimit<T, R>(limit: number, items: T[], worker: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length)
+  let next = 0
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++
+      results[index] = await worker(items[index]!)
+    }
+  }))
+  return results
+}
+
 export interface ProcessGpaDocumentsOptions {
   cycleId: string
   submissionId: string
@@ -47,11 +57,9 @@ export interface ProcessGpaDocumentsOptions {
 export interface ProcessGpaDocumentsResult {
   submissionId: string
   state: GpaDocumentRun['state'] | 'skipped' | 'dry_run'
-  assessment?: import('../models/GpaDocumentRun').GpaDocumentAssessment
+  completion?: GpaDocumentCompletion
   runId?: string
   issues: number
-  coreGpa?: number | null
-  coverageYears?: number
   skippedReason?: string
 }
 
@@ -80,86 +88,94 @@ export async function processGpaDocumentsForSubmission(options: ProcessGpaDocume
     return { submissionId: options.submissionId, state: 'skipped', issues: discoveryIssues.length, skippedReason: 'no files on configured upload fields' }
   }
 
-  const provider = options.provider || providerFromRuntimeConfig()
   const issues: GpaDocumentIssue[] = [...discoveryIssues]
-  const extractions: { fileId: string, extraction: Awaited<ReturnType<GpaExtractionProvider['extract']>>['extraction'] }[] = []
-  const stagedRefs = []
+  const stagedFiles: StagedFile[] = []
+  const persistedRefs: GpaDocumentFileRef[] = []
   let totalBytes = 0
-  let modelUsed: string | undefined
 
   for (const ref of refs) {
     const { staged, issues: fileIssues } = await stageFile(ref, policy, options.submittable)
     issues.push(...fileIssues)
     if (!staged) continue
-    totalBytes += staged.bytes.length
-    stagedRefs.push({ ...ref, sha256: staged.sha256 })
-    if (totalBytes > policy.maxBytesPerStudent) {
+    if (totalBytes + staged.bytes.length > policy.maxBytesPerStudent) {
       issues.push({ code: 'STUDENT_BYTES_EXCEEDED', severity: 'blocking', stage: 'download', scope: 'both', retryable: false, message: 'Combined document size exceeds the per-student limit' })
       break
     }
-    if (options.dryRun) continue
-    // Audit before disclosure: the audit write must succeed before the
-    // document leaves our boundary, per FERPA §99.32.
+    totalBytes += staged.bytes.length
+    stagedFiles.push(staged)
+    persistedRefs.push({ ...ref, sha256: staged.sha256 })
+  }
+
+  if (options.dryRun) {
+    return { submissionId: options.submissionId, state: 'dry_run', issues: issues.length }
+  }
+
+  const provider = options.provider || providerFromRuntimeConfig()
+  // Audit before disclosure: the audit write must succeed before the
+  // document leaves our boundary, per FERPA §99.32.
+  for (const staged of stagedFiles) {
     await recordDisclosure({
       actor: options.jobId ? `job:${options.jobId}` : 'system:gpa-documents',
       action: 'gpa_document_disclosure',
       entityType: 'submission',
       entityId: submission.submissionId,
-      detail: { fileId: ref.fileId, fileName: ref.fileName, provider: provider.name, purpose: 'gpa_extraction' }
+      detail: { fileId: staged.fileId, fileName: staged.fileName, provider: provider.name, purpose: 'gpa_document_completeness' }
     })
-    try {
-      const result = await provider.extract(staged)
-      modelUsed = result.model
-      extractions.push({ fileId: ref.fileId, extraction: result.extraction })
-    } catch (error) {
-      issues.push({ code: 'EXTRACTION_ERROR', severity: 'blocking', stage: 'extraction', scope: 'both', retryable: true, message: `Extraction failed for ${ref.fileName}: ${(error as Error).message}`, fileId: ref.fileId })
-    }
-    staged.bytes = Buffer.alloc(0) // drop raw bytes immediately after use
   }
 
-  const round = resolveSubmissionRound(submission, application?.rounds || [])
-  const output = calculateGpaDocument({
+  const expectedSchoolYears = expectedSchoolYearRules(policy).map(rule => rule.schoolYear)
+  const extractionResults = await mapLimit(2, stagedFiles, async (staged) => {
+    try {
+      return await provider.extract(staged, { expectedSchoolYears })
+    } catch (error) {
+      return { error: error as Error }
+    } finally {
+      staged.bytes = Buffer.alloc(0) // drop raw bytes immediately after use
+    }
+  })
+
+  const extractions: { fileId: string, fileName: string, extraction: DocumentExtraction }[] = []
+  let modelUsed: string | undefined
+  extractionResults.forEach((result, index) => {
+    const staged = stagedFiles[index]!
+    if ('error' in result) {
+      issues.push({ code: 'EXTRACTION_ERROR', severity: 'blocking', stage: 'extraction', scope: 'both', retryable: true, message: `Extraction failed for ${staged.fileName}: ${result.error.message}`, fileId: staged.fileId })
+      return
+    }
+    modelUsed ||= result.model
+    extractions.push({ fileId: staged.fileId, fileName: staged.fileName, extraction: result.extraction })
+  })
+
+  const output = assessGpaDocumentCompleteness({
     extractions,
     applicant: applicantIdentity(submission.mappedFields || {}),
-    roundKey: round.key,
-    policy
+    policy,
+    issues
   })
   issues.push(...output.issues)
 
-  const core = output.results.find(r => r.scope === 'core')
-  const assessment = assessGpaDocuments(output, policy, issues)
-  const state: GpaDocumentRun['state'] = 'analyzed'
-
-  if (options.dryRun) {
-    return { submissionId: options.submissionId, state: 'dry_run', issues: issues.length, coreGpa: core?.value, coverageYears: core?.coverageYears }
-  }
-
   const prior = await GpaDocumentRunModel.findOne({ cycleId: options.cycleId, submissionId: options.submissionId }).sort({ revision: -1 }).lean()
   const revision = (prior?.revision || 0) + 1
+  const schoolName = extractions.map(item => item.extraction.schoolName).find(Boolean)
 
   const run = await GpaDocumentRunModel.create({
     cycleId: options.cycleId,
     submissionId: options.submissionId,
     submissionIdInt: submission.submissionIdInt,
     applicationId: String(submission.applicationId || ''),
-    state,
-    assessment,
+    state: 'analyzed',
+    completion: output.completion,
     revision,
-    files: refs.map(ref => stagedRefs.find(staged => staged.fileId === ref.fileId && staged.entryId === ref.entryId) || ref),
+    files: refs.map(ref => persistedRefs.find(staged => staged.fileId === ref.fileId && staged.entryId === ref.entryId) || ref),
     issues,
     extraction: {
       provider: provider.name,
       model: modelUsed,
-      studentName: output.identity.studentName,
-      schoolName: output.identity.schoolName,
-      gradeLevel: output.identity.gradeLevel,
-      documentType: output.identity.documentType,
-      legible: output.identity.legible,
+      studentName: output.completion.studentName,
+      schoolName,
+      legible: extractions.length ? extractions.every(item => item.extraction.legible !== false) : undefined,
       completedAt: extractions.length ? new Date() : undefined
     },
-    printedGpas: output.printedGpas,
-    courses: output.courses,
-    results: output.results,
     policyVersion: POLICY_VERSION,
     jobId: options.jobId,
     attempts: (prior?.attempts || 0) + 1
@@ -167,5 +183,5 @@ export async function processGpaDocumentsForSubmission(options: ProcessGpaDocume
 
   await GpaDocumentRunModel.updateMany({ cycleId: options.cycleId, submissionId: options.submissionId, revision: { $lt: revision }, state: { $nin: ['stale', 'processing', 'error'] } }, { $set: { state: 'stale' } })
 
-  return { submissionId: options.submissionId, state, assessment: assessment.outcome, runId: String(run._id), issues: issues.length, coreGpa: core?.value, coverageYears: output.coverageYears }
+  return { submissionId: options.submissionId, state: 'analyzed', completion: output.completion, runId: String(run._id), issues: issues.length }
 }

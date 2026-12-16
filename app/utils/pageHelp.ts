@@ -72,10 +72,10 @@ export const pageHelp = {
   },
   gpaDocuments: {
     title: 'GPA Documents',
-    purpose: 'Assess uploaded academic documents and compare machine core GPA with human GPA Recording, without changing official GPA processing.',
-    tasks: ['Filter by Likely incomplete, Appears complete, or Needs review.', 'Check identity, legibility, coverage, course evidence, and calculation caveats.', 'Compare machine core GPA with the latest completed GPA Recording review and inspect the numerical difference.', 'View original files, save advisory notes, or retry extraction.'],
-    gettingStarted: 'Select a cycle, process eligible candidates, and review the advisory findings. Notes and retry never change the official GPA.',
-    important: ['All findings and calculated GPAs are advisory: they never write GPA records, status, scores, bonuses, labels, routing, or internal forms.', 'Appears complete is not proof of document validity. Extraction errors and uncertain evidence require human review.', 'Coverage defaults to 1.5 years with application-specific year and round rules. Unknown grade scales can prevent calculation without making documents incomplete.', 'Comparison uses the latest completed human GPA Recording review only, never external-source GPAs. No discrepancy threshold is applied.', 'Processing is limited to the configured application upload fields and label scope.']
+    purpose: 'Estimate whether uploaded academic documents contain enough grade coverage for later GPA calculation, so staff can prioritize submissions needing attention.',
+    tasks: ['Filter by Document Errors, Incomplete, or Ready for Calculation.', 'Check student-name matching, school-name presence, legibility, and school-year coverage.', 'Review which files support each expected school year and how much annual grade coverage they contain.', 'View original files, save advisory notes, or retry extraction.'],
+    gettingStarted: 'Select a cycle, process eligible candidates, and review Document Errors first. Notes and retry never change the official GPA.',
+    important: ['All findings are advisory: they never calculate GPA or write GPA records, status, scores, bonuses, labels, routing, or internal forms.', 'Ready for Calculation means at least 1.5 school years of coverage were detected and no document errors were found; it is not proof of document validity.', 'Coverage can come from annual, semester, trimester, or quarter systems. The current school-year target defaults to the first quarter.', 'Document errors include unreadable files, extraction failures, missing or mismatched student names, and missing school names.', 'Processing is limited to the configured application upload fields and label scope.']
   },
   cycles: {
     title: 'Cycles',

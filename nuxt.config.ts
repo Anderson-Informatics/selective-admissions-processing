@@ -32,7 +32,7 @@ export default defineNuxtConfig({
     jobDispatchSecret: '',
     openaiApiKey: '',
     openaiBaseUrl: 'https://api.openai.com/v1',
-    openaiModel: 'gpt-4o',
+    openaiModel: 'gpt-6-luna',
     jobConcurrency: 3,
     jobMaxAttempts: 3,
     hsptFuzzyThreshold: 0.6,

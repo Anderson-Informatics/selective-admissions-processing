@@ -48,6 +48,9 @@ export interface Job {
     excludeSubmissionIds?: string[]
     submissionIds?: string[]
     batchSize?: number
+    batchIndex?: number
+    batchCount?: number
+    submissionConcurrency?: number
     dryRun?: boolean
     force?: boolean
     sessionLabelId?: string
