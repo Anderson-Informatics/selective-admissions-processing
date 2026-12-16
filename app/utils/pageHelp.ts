@@ -70,6 +70,13 @@ export const pageHelp = {
     gettingStarted: 'Select a cycle, then use GPA Status or Final GPA Source to focus the list. Expand a row when staff need to see every source available for that student.',
     important: ['Final GPA comes from the stored completion refresh and follows the configured source precedence.', 'The duplicate student-number table appears while viewing DPSCD / PowerSchool records and covers the entire selected cycle regardless of pagination.', 'Opt-In files are matched using Submission IDs. Only non-withdrawn submissions represented in the files are updated, and stale GPA records for withdrawn submissions are cleared on import.', 'Missing Opt-In labels, invalid grades, unmatched rows, and enrollment warnings need attention. A preview does not mean every row will be imported successfully.', 'This page uploads Opt-In files; the DPSCD section reports the latest DPSCD/PowerSchool import rather than providing a DPSCD upload control.']
   },
+  gpaDocuments: {
+    title: 'GPA Documents',
+    purpose: 'Estimate whether uploaded academic documents contain enough grade coverage for later GPA calculation, so staff can prioritize submissions needing attention.',
+    tasks: ['Filter by Document Errors, Incomplete, or Ready for Calculation.', 'Check student-name matching, school-name presence, legibility, and school-year coverage.', 'Review which files support each expected school year and how much annual grade coverage they contain.', 'View original files, save advisory notes, or retry extraction.'],
+    gettingStarted: 'Select a cycle, process eligible candidates, and review Document Errors first. Notes and retry never change the official GPA.',
+    important: ['All findings are advisory: they never calculate GPA or write GPA records, status, scores, bonuses, labels, routing, or internal forms.', 'Ready for Calculation means at least 1.5 school years of coverage were detected and no document errors were found; it is not proof of document validity.', 'Coverage can come from annual, semester, trimester, or quarter systems. The current school-year target defaults to the first quarter.', 'Document errors include unreadable files, extraction failures, missing or mismatched student names, and missing school names.', 'Processing is limited to the configured application upload fields and label scope.']
+  },
   cycles: {
     title: 'Cycles',
     purpose: 'Organize admissions work into separate periods so that each year’s applications and processing can be managed together.',

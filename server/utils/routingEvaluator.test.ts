@@ -113,6 +113,35 @@ describe('review completion evaluator', () => {
     })
   })
 
+  it('ignores legacy accepted document GPAs in official resolution', () => {
+    const files = { runId: 'run-1', cumulativeGpa: 3.1, complete: true, multiplier: 1 }
+    const legacyGpa = { dpscd: {}, files }
+    expect(resolveGpa(context({ gpa: legacyGpa }))).toEqual({ status: 'Incomplete', cumulativeGpa: null, source: null })
+    // Opt-In remains an official source.
+    expect(resolveGpa(context({ gpa: { ...legacyGpa, optIn: { cumulativeGpa: 3.8 } } }))).toEqual({
+      status: 'Complete', cumulativeGpa: 3.8, source: 'optIn'
+    })
+    // Document evidence never overrides a partial review.
+    const partial = { stageId: 'p', stageName: 'Partial GPA', status: 'complete', mappedData: { PartialGPA: '2.5' } }
+    expect(resolveGpa(context({ reviews: [partial], gpa: legacyGpa }))).toEqual({
+      status: 'Partial', cumulativeGpa: 2.5, source: 'partial'
+    })
+    // Partial document evidence remains advisory.
+    const partialFiles = { dpscd: {}, files: { ...files, complete: false, multiplier: 0.6 } }
+    expect(resolveGpa(context({ gpa: partialFiles }))).toEqual({
+      status: 'Incomplete', cumulativeGpa: null, source: null
+    })
+    // Without an accepted run the files data is also inert.
+    const unaccepted = { dpscd: {}, files: { cumulativeGpa: 3.1 } }
+    expect(resolveGpa(context({ gpa: unaccepted }))).toEqual({
+      status: 'Incomplete', cumulativeGpa: null, source: null
+    })
+    // Recording remains the preferred official source.
+    expect(resolveGpa(context({ reviews: [recordingReview(2.0)], gpa: legacyGpa }))).toEqual({
+      status: 'Complete', cumulativeGpa: 2.0, source: 'recording'
+    })
+  })
+
   it('classifies an uploaded Opt-In GPA with explicitly insufficient attendance as Opt-In Partial', () => {
     const partial = context({
       submission: { ...context().submission, mappedFields: { CumulativeGPA: 3.5 } },

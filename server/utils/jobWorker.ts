@@ -1,5 +1,5 @@
 import mongoose from 'mongoose'
-import { ESSAY_JOB_TYPES, JobModel, type JobStatus } from '../models/Job'
+import { ESSAY_JOB_TYPES, JobModel, type Job, type JobStatus } from '../models/Job'
 import { HSPTUploadModel } from '../models/HSPTUpload'
 import { GpaUploadModel } from '../models/GpaUpload'
 import { runJob } from './jobs'
@@ -19,12 +19,61 @@ async function connectWorkerDb(uri: string) {
   await mongoose.connect(uri)
 }
 
+interface GpaDocumentChildSubmission { state?: string, submissionId: string, skippedReason?: string }
+type JobDocument = Omit<Job, 'result'> & { _id: unknown, result?: Record<string, unknown> & { submissions?: GpaDocumentChildSubmission[] } }
+
+async function updateGpaDocumentParentJob(parentJobId: string, parent: JobDocument, children: JobDocument[]) {
+  const numberResult = (child: JobDocument, key: string) => Number(child.result?.[key] || 0)
+  const batches = children.map((child, index) => ({
+    batchIndex: child.payload?.batchIndex ?? index + 1,
+    childJobId: String(child._id),
+    status: child.status,
+    submissions: numberResult(child, 'total') || child.payload?.submissionIds?.length || 0,
+    processed: numberResult(child, 'processed'),
+    error: child.error
+  }))
+  const completed = children.filter(child => child.status === 'completed').length
+  const failed = children.filter(child => child.status === 'failed').length
+  const running = children.some(child => child.status === 'running')
+  const status: JobStatus = failed ? 'failed' : completed === children.length ? 'completed' : running ? 'running' : 'waiting'
+  const terminal = status === 'completed' || status === 'failed'
+  const result = {
+    total: Number(parent.result?.total || children.reduce((sum, child) => sum + (child.payload?.submissionIds?.length || 0), 0)),
+    processed: children.reduce((sum, child) => sum + numberResult(child, 'processed'), 0),
+    readyForCalculation: children.reduce((sum, child) => sum + numberResult(child, 'readyForCalculation'), 0),
+    incomplete: children.reduce((sum, child) => sum + numberResult(child, 'incomplete'), 0),
+    documentErrors: children.reduce((sum, child) => sum + numberResult(child, 'documentErrors'), 0),
+    skipped: children.reduce((sum, child) => sum + numberResult(child, 'skipped'), 0),
+    dryRun: parent.payload?.dryRun === true,
+    batches,
+    errors: children.flatMap(child => (child.result?.submissions || [])
+      .filter(submission => submission.state === 'error')
+      .map(submission => ({ batchIndex: child.payload?.batchIndex, ...submission })))
+      .slice(0, 250)
+  }
+  await JobModel.findByIdAndUpdate(parentJobId, {
+    $set: {
+      status,
+      result,
+      progress: {
+        phase: terminal ? status : 'processing',
+        total: result.total,
+        processed: result.processed,
+        percent: result.total ? Math.min(100, Math.round((result.processed / result.total) * 100)) : 100,
+        message: terminal ? `Processed ${result.processed} of ${result.total} submissions` : `Processed ${result.processed} of ${result.total} submissions across ${children.length} batches`
+      },
+      ...(terminal ? { completedAt: new Date() } : {})
+    }
+  })
+}
+
 export async function updateParentJob(parentJobId: string) {
   const [parent, children] = await Promise.all([
     JobModel.findById(parentJobId).lean(),
     JobModel.find({ parentJobId }).sort({ createdAt: 1 }).lean()
   ])
   if (!parent) return
+  if (parent.type === 'gpa_documents_process') return updateGpaDocumentParentJob(parentJobId, parent as JobDocument, children as JobDocument[])
 
   const forms = children.map(child => ({
     formId: child.formId || '',

@@ -86,6 +86,11 @@ describe('deriveGpaBonusEligible', () => {
     })).toBe(false)
   })
 
+  it('ignores legacy accepted document results for bonus eligibility', () => {
+    const gpa = { dpscd: {}, files: { runId: 'r1', cumulativeGpa: 3.5, complete: true } }
+    expect(deriveGpaBonusEligible({ reviews: [], gpa })).toBe(false)
+  })
+
   it('uses the latest completed bonus review', () => {
     const input = {
       reviews: [
@@ -98,6 +103,10 @@ describe('deriveGpaBonusEligible', () => {
 })
 
 describe('deriveGpaMultiplier', () => {
+  it('ignores a legacy files multiplier', () => {
+    const input = { resolvedSource: 'files', hasResolvedGpa: true, filesMultiplier: 1 }
+    expect(deriveGpaMultiplier(input)).toBe(0)
+  })
   it('returns 1 for a resolved hs_upload DPSCD record without quarters', () => {
     expect(deriveGpaMultiplier({ resolvedSource: 'dpscd', hasResolvedGpa: true, dpscdImportSource: 'hs_upload' })).toBe(1)
   })

@@ -20,6 +20,16 @@ interface ReviewStage {
   routingDraftVersion?: number
 }
 interface ApplicationRound { key: string, name: string, order: number, startDate: string, endDate: string, active: boolean }
+interface GpaDocumentsConfig {
+  enabled: boolean
+  uploadFieldIds: string[]
+  requiredSchoolYears: string[]
+  currentSchoolYear: string
+  currentYearExpectedCoverage: number
+  requiredTotalYears: number
+  includeLabelPattern: string
+  excludeLabelPattern: string
+}
 interface ScoringConfig {
   enabled: boolean
   components: string[]
@@ -29,6 +39,7 @@ interface ScoringConfig {
   marygroveBonuses: { primary: number, secondary: number }
   internalForm: { formId: string, enabled: boolean, fields: Record<string, InternalFieldMapping> }
   gpaStatusLabels: Record<string, string>
+  gpaDocuments: GpaDocumentsConfig
   gpaImportSource: 'dpscd_api' | 'hs_upload'
 }
 interface Application { _id: string, cycleId: string, name: string, type: string, projectId: string, initialFormId?: string, active: boolean, rounds?: ApplicationRound[], scoring?: Partial<ScoringConfig>, decisionScoring?: DecisionConfig, placementPathway?: string | null, stages: ReviewStage[] }
@@ -72,8 +83,18 @@ const emptyScoring = (): ScoringConfig => ({
   dpscdBonusPoints: 10,
   marygroveBonuses: { primary: 10, secondary: 5 },
   internalForm: { formId: '', enabled: true, fields: {} },
+  gpaImportSource: 'dpscd_api',
   gpaStatusLabels: {},
-  gpaImportSource: 'dpscd_api'
+  gpaDocuments: {
+    enabled: false,
+    uploadFieldIds: [],
+    requiredSchoolYears: ['2024-25', '2025-26'],
+    currentSchoolYear: '2026-27',
+    currentYearExpectedCoverage: 0.25,
+    requiredTotalYears: 1.5,
+    includeLabelPattern: '',
+    excludeLabelPattern: ''
+  }
 })
 const decisionScoring = ref<DecisionConfig | null>(null)
 const state = reactive({ name: '', type: 'exam', active: true, rounds: [] as ApplicationRound[], stages: [] as ReviewStage[], scoring: emptyScoring(), placementPathway: null as string | null })
@@ -137,6 +158,7 @@ watchEffect(() => {
   scoring.internalForm = { ...emptyScoring().internalForm, ...(application.value.scoring?.internalForm || {}) }
   scoring.marygroveBonuses = { ...emptyScoring().marygroveBonuses, ...(application.value.scoring?.marygroveBonuses || {}) }
   scoring.gpaStatusLabels = { ...(application.value.scoring?.gpaStatusLabels || {}) }
+  scoring.gpaDocuments = { ...emptyScoring().gpaDocuments, ...(application.value.scoring?.gpaDocuments || {}) }
   state.scoring = scoring
   state.placementPathway = application.value.placementPathway ?? 'none'
   decisionScoring.value = application.value.decisionScoring ? structuredClone(toRaw(application.value.decisionScoring)) : null
@@ -239,12 +261,17 @@ function updateDraft(value: RoutingConfig) {
 
 async function publishDraft() {
   if (!application.value) return
+  if (duplicateGpaStatusLabels.value.length) {
+    toast.add({ title: 'Each GPA status must use a different label', color: 'error' })
+    return
+  }
   publishing.value = true
   try {
     await flushDraftSaves()
+    await apiRequest(`/api/applications/${application.value._id}`, { method: 'PUT', body: applicationSettingsBody() })
     const result = await $fetch<{ stages: ReviewStage[] }>(`/api/applications/${application.value._id}/routing-publish`, { method: 'POST' })
     state.stages = result.stages.map(stage => ({ ...stage, routingDraft: stage.routingDraft || stage.routing }))
-    toast.add({ title: 'Routing configuration published', color: 'success' })
+    toast.add({ title: 'Configuration published', color: 'success' })
   } catch (error: unknown) {
     const message = (error as { data?: { statusMessage?: string } }).data?.statusMessage || (error instanceof Error ? error.message : 'Failed to publish routing configuration')
     toast.add({ title: message, color: 'error' })
@@ -379,6 +406,30 @@ watch(() => state.scoring.internalForm.formId, async (formId) => {
   }
 }, { immediate: true })
 
+const gpaUploadFieldItems = ref<SelectItem[]>([])
+const gpaUploadFieldsLoading = ref(false)
+const gpaUploadFieldsError = ref('')
+
+watch(() => application.value?.initialFormId, async (formId) => {
+  gpaUploadFieldsError.value = ''
+  gpaUploadFieldItems.value = []
+  if (!formId || !application.value?.cycleId) return
+  gpaUploadFieldsLoading.value = true
+  try {
+    const form = await $fetch<{ fields: { formFieldId: string, label: string, fieldType: string, subField?: string }[] }>(
+      `/api/forms/${formId}`,
+      { query: { cycleId: application.value.cycleId } }
+    )
+    gpaUploadFieldItems.value = (form.fields || [])
+      .filter(field => field.fieldType === 'file_upload' && !field.subField)
+      .map(field => ({ label: field.label || field.formFieldId, value: field.formFieldId }))
+  } catch {
+    gpaUploadFieldsError.value = 'Could not load the initial form fields — check the form or run a metadata sync.'
+  } finally {
+    gpaUploadFieldsLoading.value = false
+  }
+}, { immediate: true })
+
 function internalMapping(formFieldId: string): InternalFieldMapping {
   const mapping = state.scoring.internalForm.fields[formFieldId] as InternalFieldMapping | undefined
   return mapping && typeof mapping === 'object' ? mapping : { source: '', field: '' }
@@ -422,6 +473,11 @@ function removeRound(index: number) {
   })
 }
 
+function applicationSettingsBody() {
+  const app = application.value!
+  return { name: state.name, type: state.type, active: state.active, rounds: state.rounds, projectId: app.projectId, initialFormId: app.initialFormId, scoring: state.scoring, decisionScoring: decisionScoring.value, placementPathway: state.placementPathway === 'none' ? null : state.placementPathway, stages: state.stages }
+}
+
 async function saveApplicationMetadata() {
   if (!application.value) return
   if (duplicateGpaStatusLabels.value.length) {
@@ -431,10 +487,7 @@ async function saveApplicationMetadata() {
   loading.value = true
   try {
     await flushDraftSaves()
-    await apiRequest(`/api/applications/${application.value._id}`, {
-      method: 'PUT',
-      body: { name: state.name, type: state.type, active: state.active, rounds: state.rounds, projectId: application.value.projectId, initialFormId: application.value.initialFormId, scoring: state.scoring, decisionScoring: decisionScoring.value, placementPathway: state.placementPathway === 'none' ? null : state.placementPathway, stages: state.stages }
-    })
+    await apiRequest(`/api/applications/${application.value._id}`, { method: 'PUT', body: applicationSettingsBody() })
     toast.add({ title: 'Application settings saved', color: 'success' })
   } catch (error: unknown) {
     const message = (error as { data?: { statusMessage?: string } }).data?.statusMessage || 'Failed to save application settings'
@@ -747,6 +800,127 @@ async function applyTemplate() {
                 />
               </UFormField>
             </div>
+          </div>
+          <div class="border-t pt-4 space-y-3">
+            <div class="flex items-center justify-between gap-3">
+              <div>
+                <h3 class="text-sm font-medium">
+                  GPA document processing
+                </h3>
+                <p class="text-sm text-muted">
+                  Advisory document completeness checks for prioritizing submissions that may need follow-up. Results never calculate GPA or change official GPA records, status, scores, labels, or routing.
+                </p>
+              </div>
+              <UCheckbox
+                v-model="state.scoring.gpaDocuments.enabled"
+                label="Enabled"
+              />
+            </div>
+            <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <UFormField
+                label="Academic upload fields"
+                help="File-upload fields on the initial form treated as GPA documents."
+                class="sm:col-span-2"
+              >
+                <USelectMenu
+                  v-model="state.scoring.gpaDocuments.uploadFieldIds"
+                  :items="gpaUploadFieldItems"
+                  value-key="value"
+                  multiple
+                  :loading="gpaUploadFieldsLoading"
+                  placeholder="Select upload fields"
+                  class="w-full"
+                />
+                <p
+                  v-if="gpaUploadFieldsError"
+                  class="text-xs text-error mt-1"
+                >
+                  {{ gpaUploadFieldsError }}
+                </p>
+                <p
+                  v-else-if="!gpaUploadFieldsLoading && !gpaUploadFieldItems.length"
+                  class="text-xs text-muted mt-1"
+                >
+                  No file-upload fields found on the initial form.
+                </p>
+              </UFormField>
+              <UFormField
+                label="Required school years"
+                help="Completed school years included in the evidence pool (e.g. 2024-25)."
+              >
+                <UInputTags
+                  v-model="state.scoring.gpaDocuments.requiredSchoolYears"
+                  placeholder="Add a school year"
+                  class="w-full"
+                />
+              </UFormField>
+              <UFormField
+                label="Current school year"
+                help="In-progress year (e.g. 2026-27) included in the evidence pool."
+              >
+                <UInput
+                  v-model="state.scoring.gpaDocuments.currentSchoolYear"
+                  placeholder="2026-27"
+                  class="w-full"
+                />
+              </UFormField>
+              <UFormField
+                label="Current year expected coverage"
+                help="How much of the in-progress school year should be available now."
+              >
+                <UInput
+                  v-model.number="state.scoring.gpaDocuments.currentYearExpectedCoverage"
+                  type="number"
+                  step="0.25"
+                  min="0.25"
+                  max="1"
+                  class="w-full"
+                />
+              </UFormField>
+              <UFormField
+                label="Required total coverage (school years)"
+                help="Total school-year coverage needed for Ready for Calculation (1.5 = six quarters / three semesters)."
+              >
+                <UInput
+                  v-model.number="state.scoring.gpaDocuments.requiredTotalYears"
+                  type="number"
+                  step="0.25"
+                  min="0.25"
+                  max="3"
+                  class="w-full"
+                />
+              </UFormField>
+            </div>
+            <details class="rounded border p-3 space-y-3">
+              <summary class="text-sm font-medium cursor-pointer">
+                Advanced
+              </summary>
+              <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 pt-2">
+                <UFormField
+                  label="Include label pattern"
+                  help="Submittable label-name regex a submission must carry (default: OOD)."
+                >
+                  <UInput
+                    v-model="state.scoring.gpaDocuments.includeLabelPattern"
+                    placeholder="^\s*ood\b"
+                    class="w-full"
+                  />
+                </UFormField>
+                <UFormField
+                  label="Exclude label pattern"
+                  help="Submittable label-name regex that excludes a submission (default: Opt-In)."
+                >
+                  <UInput
+                    v-model="state.scoring.gpaDocuments.excludeLabelPattern"
+                    placeholder="^\s*opt[-\s]?in\s*$"
+                    class="w-full"
+                  />
+                </UFormField>
+              </div>
+              <p class="text-xs text-muted border-t pt-3">
+                Coverage supports annual, semester, trimester, and quarter grading systems. The model reports period coverage; the server merges it and never calculates GPA.
+              </p>
+            </details>
           </div>
           <div class="border-t pt-4 space-y-3">
             <div class="flex items-center justify-between gap-3">

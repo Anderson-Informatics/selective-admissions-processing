@@ -274,7 +274,7 @@ export async function compileApplicationScores(input: CompileInputs): Promise<Co
     const submissionReviews = reviewsBySubmission.get(submission.submissionId) || []
     const storedGpa = gpaBySubmission.get(submission.submissionId)
     const gpaRecord = storedGpa ? { ...storedGpa, dpscd: selectDpscdSnapshot(storedGpa.dpscd, submission, rounds) } : undefined
-    const mustResolve = Boolean(gpaRecord?.dpscd?.snapshots) || (typeof gpaRecord?.dpscd?.quartersAvailable === 'number' && gpaRecord.dpscd.quartersAvailable < 6)
+    const mustResolve = String(gpaRecord?.resolvedSource) === 'files' || Boolean(gpaRecord?.dpscd?.snapshots) || (typeof gpaRecord?.dpscd?.quartersAvailable === 'number' && gpaRecord.dpscd.quartersAvailable < 6)
     const resolved = mustResolve
       ? resolveGpa({
           submission: { submissionId: submission.submissionId, mappedFields: submission.mappedFields || {}, isMapped: submission.isMapped === true },
@@ -295,7 +295,8 @@ export async function compileApplicationScores(input: CompileInputs): Promise<Co
           resolvedSource,
           hasResolvedGpa: gpaRecorded,
           semesters: partialReview?.mappedData?.Semesters,
-          quartersAvailable: gpaRecord?.dpscd?.quartersAvailable
+          quartersAvailable: gpaRecord?.dpscd?.quartersAvailable,
+          dpscdImportSource: gpaRecord?.dpscd?.importSource
         }, config.multiplierMap)
       : 0
     const gpaBonusEligible = has('gpa') && deriveGpaBonusEligible({ reviews: submissionReviews, gpa: gpaRecord, stageNames: config.gpaBonusReviewStages })

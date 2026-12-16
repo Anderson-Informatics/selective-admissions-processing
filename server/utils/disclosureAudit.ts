@@ -4,7 +4,7 @@ import { AuditLogModel } from '../models/AuditLog'
 // These actions cover exports, external data-API responses, and outbound messages.
 export async function recordDisclosure(input: {
   actor: string
-  action: 'pii_export' | 'data_api_disclosure' | 'applicant_message_sent'
+  action: 'pii_export' | 'data_api_disclosure' | 'applicant_message_sent' | 'gpa_document_disclosure'
   entityType: string
   entityId: string
   detail?: Record<string, unknown>

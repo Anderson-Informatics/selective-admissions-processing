@@ -560,6 +560,79 @@ export async function createInternalFormEntry(
   return result || {}
 }
 
+// ---------------------------------------------------------------------------
+// Entry file downloads (document ingestion)
+// ---------------------------------------------------------------------------
+
+export async function fetchEntryFileDownloadUrl(
+  entryId: string,
+  fileId: string,
+  clientConfig?: SubmittableClientConfig
+): Promise<string> {
+  const data = await submittableRequest<{ url?: string }>(
+    `/entries/${encodeURIComponent(entryId)}/files/${encodeURIComponent(fileId)}`,
+    {},
+    clientConfig
+  )
+  const url = typeof data?.url === 'string' ? data.url : ''
+  if (!url) throw new Error('Submittable file response did not include a download URL')
+  return url
+}
+
+export interface FileDownloadBounds {
+  maxBytes: number
+  timeoutMs?: number
+}
+
+const FILE_HOST_PATTERN = /^[a-z0-9.-]+\.amazonaws\.com$/i
+
+/** Downloads a resolved file URL with SSRF and size bounds. Never forwards Submittable credentials. */
+export async function downloadSubmittableFile(
+  url: string,
+  bounds: FileDownloadBounds
+): Promise<{ bytes: Buffer, contentType: string | null, truncated: boolean }> {
+  const timeoutMs = bounds.timeoutMs ?? 60_000
+  let current = url
+  for (let redirect = 0; redirect <= 3; redirect += 1) {
+    const parsed = new URL(current)
+    if (parsed.protocol !== 'https:') throw new Error('File download URL must use https')
+    if (!FILE_HOST_PATTERN.test(parsed.hostname) && !/submittable/i.test(parsed.hostname)) {
+      throw new Error(`File download host not allowed: ${parsed.hostname}`)
+    }
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    try {
+      const response = await fetch(current, { redirect: 'manual', signal: controller.signal })
+      if (response.status >= 300 && response.status < 400 && response.headers.get('location')) {
+        current = new URL(response.headers.get('location')!, current).toString()
+        await response.body?.cancel()
+        continue
+      }
+      if (!response.ok) throw new Error(`File download failed: ${response.status} ${response.statusText}`)
+      const chunks: Buffer[] = []
+      let received = 0
+      let truncated = false
+      const reader = response.body?.getReader()
+      if (!reader) throw new Error('File download returned no body')
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        received += value.byteLength
+        if (received > bounds.maxBytes) {
+          truncated = true
+          await reader.cancel()
+          break
+        }
+        chunks.push(Buffer.from(value))
+      }
+      return { bytes: Buffer.concat(chunks), contentType: response.headers.get('content-type'), truncated }
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  throw new Error('File download exceeded redirect limit')
+}
+
 function extractV3SubmissionInt(item: Record<string, unknown>): number | undefined {
   for (const key of ['submissionIdInt', 'submission_id', 'id', 'submissionId']) {
     const value = item[key]

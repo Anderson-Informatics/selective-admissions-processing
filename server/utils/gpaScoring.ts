@@ -158,6 +158,7 @@ export function deriveGpaMultiplier(input: GpaMultiplierInput, map: MultiplierMa
 //   2. The DPSCD record meets completion criteria: valid GPA, >= 6 quarters.
 //   3. The Opt-In record meets completion criteria: valid GPA and an explicit
 //      enrolledMinTerms = "yes".
+// Document calculations are advisory and never grant eligibility.
 // Eligibility is evaluated independently of which source wins GPA resolution,
 // so a complete external record earns the bonus even when a GPA Recording
 // review supplies the final GPA.

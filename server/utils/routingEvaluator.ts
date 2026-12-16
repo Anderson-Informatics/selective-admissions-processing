@@ -229,6 +229,7 @@ export function resolveGpa(context: RoutingContext): ResolvedGpa {
     return { status: 'Complete', cumulativeGpa: optInGpa, source: 'optIn' }
   }
 
+  // Document-derived GPA is advisory only and never participates in resolution.
   const partial = latestCompleted(context.reviews.filter(review =>
     /partial\s*gpa|gpa\s*partial/i.test(review.stageName || '') || Object.hasOwn(review.mappedData || {}, 'PartialGPA')
   ))

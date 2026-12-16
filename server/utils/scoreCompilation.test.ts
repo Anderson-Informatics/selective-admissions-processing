@@ -99,6 +99,12 @@ describe('decision compilation', () => {
 })
 
 describe('compileApplicationScores', () => {
+  it('does not compile legacy document-derived official GPAs', async () => {
+    mockData({ submissions: [{ submissionId: 's' }], gpa: [{ submissionId: 's', resolvedSource: 'files', resolvedCumulativeGpa: 4, files: { runId: 'old', cumulativeGpa: 4, complete: true } }] })
+    const output = await compileApplicationScores({ cycleId: 'c', applicationId: 'a', config: fullConfig })
+    expect(output.records[0]?.record).toMatchObject({ gpaRecorded: false, totalAppScore: 0, gpa: { score: null } })
+  })
+
   it('compiles a fully-ready 9th-grade record with both totals', async () => {
     mockData({
       submissions: [{ submissionId: 'sub-1', catchment: { marygrove: 'Primary' }, mappedFields: { DPSCD: 'Yes' } }],
