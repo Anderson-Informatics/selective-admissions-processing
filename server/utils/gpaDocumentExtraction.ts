@@ -172,11 +172,16 @@ export function createOpenAIProvider(config: OpenAIProviderConfig): GpaExtractio
 }
 
 export function providerFromRuntimeConfig(): GpaExtractionProvider {
-  const config = useRuntimeConfig()
-  if (!config.openaiApiKey) throw new Error('NUXT_OPENAI_API_KEY is not set')
+  // useRuntimeConfig is a Nitro auto-import and does not exist inside Netlify
+  // background functions; fall back to process.env there.
+  const config = typeof useRuntimeConfig === 'function'
+    ? useRuntimeConfig()
+    : {} as Record<string, string | undefined>
+  const apiKey = config.openaiApiKey || process.env.NUXT_OPENAI_API_KEY
+  if (!apiKey) throw new Error('NUXT_OPENAI_API_KEY is not set')
   return createOpenAIProvider({
-    apiKey: config.openaiApiKey,
-    baseUrl: config.openaiBaseUrl,
-    model: config.openaiModel
+    apiKey,
+    baseUrl: config.openaiBaseUrl || process.env.NUXT_OPENAI_BASE_URL,
+    model: config.openaiModel || process.env.NUXT_OPENAI_MODEL
   })
 }
