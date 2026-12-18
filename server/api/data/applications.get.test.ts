@@ -18,6 +18,9 @@ vi.mock('../../models/Submission', () => ({
   }
 }))
 
+const recordDisclosure = vi.hoisted(() => vi.fn(async () => {}))
+vi.mock('../../utils/disclosureAudit', () => ({ recordDisclosure }))
+
 const expectedColumns = [
   'formType', 'submissionId', 'projectId', 'entryId', 'formId', 'status', 'completedAt', 'createdBy', 'createdAt',
   'entryVersionId', 'openedForEditingAt', 'FullName', 'FirstName', 'LastName', 'SingleAcceptance', 'GradeEntering',
@@ -159,6 +162,7 @@ describe('GET /api/data/applications', () => {
     expect(query.limit).toHaveBeenCalledWith(2)
     expect(FormEntryModel.find).toHaveBeenCalledWith({ submissionId: { $in: ['s1', 's2'] }, formType: 'initial' })
     expect(entryQuery.sort).toHaveBeenCalledWith({ createdAt: 1, _id: 1 })
+    expect(recordDisclosure).toHaveBeenCalledWith(expect.objectContaining({ action: 'data_api_disclosure', entityType: 'applications' }))
     expect(result).toMatchObject({ total: 2, page: 2, limit: 2 })
     expect(Object.keys(result.applications[0] || {})).toEqual(expectedColumns)
     expect(result.applications[0]).toMatchObject({

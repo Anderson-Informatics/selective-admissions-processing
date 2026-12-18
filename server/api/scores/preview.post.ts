@@ -21,11 +21,9 @@ export default defineEventHandler(async (event) => {
   const percentiles = computePercentiles(output.records)
 
   const submissions = await SubmissionModel.find({ cycleId, applicationId })
-    .select('submissionId mappedFields.FullName mappedFields.FirstName mappedFields.LastName')
+    .select('submissionId submissionIdInt currentStageId currentStageName mappedFields.FullName mappedFields.FirstName mappedFields.LastName')
     .lean()
-  const nameById = new Map(submissions.map(submission => [submission.submissionId,
-    String(submission.mappedFields?.FullName || `${submission.mappedFields?.FirstName || ''} ${submission.mappedFields?.LastName || ''}`.trim() || submission.submissionId)
-  ]))
+  const submissionById = new Map(submissions.map(submission => [submission.submissionId, submission]))
 
   return {
     applicationId,
@@ -35,7 +33,12 @@ export default defineEventHandler(async (event) => {
     summary: output.summary,
     records: output.records.map(item => ({
       ...item.record,
-      applicantName: nameById.get(item.submissionId) || item.submissionId,
+      applicantName: String(submissionById.get(item.submissionId)?.mappedFields?.FullName
+        || `${submissionById.get(item.submissionId)?.mappedFields?.FirstName || ''} ${submissionById.get(item.submissionId)?.mappedFields?.LastName || ''}`.trim()
+        || item.submissionId),
+      submissionIdInt: submissionById.get(item.submissionId)?.submissionIdInt,
+      currentStageId: submissionById.get(item.submissionId)?.currentStageId,
+      currentStageName: submissionById.get(item.submissionId)?.currentStageName,
       percentiles: percentiles.get(item.submissionId) || {}
     }))
   }

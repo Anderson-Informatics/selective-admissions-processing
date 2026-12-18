@@ -2,6 +2,26 @@ import mongoose, { Schema } from 'mongoose'
 import type { DecisionResult } from '../utils/decisionScoring'
 import type { ReviewCompletionResult, RoutingDecision } from '../utils/routingEvaluator'
 
+export interface DecisionWorkflowStatus {
+  status: 'inputs_incomplete' | 'awaiting_stage' | 'awaiting_assignment' | 'awaiting_reviews' | 'complete' | 'configuration_incomplete'
+  inputsComplete: boolean
+  missingInputs: string[]
+  inDecisionStage: boolean
+  allAssigned: boolean
+  allReviewsCompleted: boolean
+  schools: Array<{
+    schoolId: string
+    schoolName: string
+    rank: number | null
+    primaryUserId?: string
+    assigned: boolean
+    completed: boolean
+    reviewStatus?: string
+    reviewerId?: string
+    entryId?: string
+  }>
+}
+
 export interface ScoreRecord {
   cycleId: string
   applicationId: string
@@ -39,6 +59,7 @@ export interface ScoreRecord {
   inputsComplete?: boolean
   missingInputs?: string[]
   decision?: DecisionResult | null
+  decisionStatus?: DecisionWorkflowStatus | null
   decisionConfigSnapshot?: Record<string, unknown> | null
   configFingerprint?: string | null
   routingEvaluation?: { completion: ReviewCompletionResult['reviewCompletion'], recommendation: RoutingDecision } | null
@@ -87,6 +108,7 @@ const scoreRecordSchema = new Schema<ScoreRecord>({
   inputsComplete: Boolean,
   missingInputs: [String],
   decision: Schema.Types.Mixed,
+  decisionStatus: Schema.Types.Mixed,
   decisionConfigSnapshot: Schema.Types.Mixed,
   configFingerprint: String,
   routingEvaluation: Schema.Types.Mixed,

@@ -2,9 +2,9 @@ import type { AnyBulkWriteOperation } from 'mongoose'
 import { ApplicationModel } from '../models/Application'
 import { GpaRecordModel, type GpaRecord } from '../models/GpaRecord'
 import { HSPTResultModel } from '../models/HSPTResult'
-import { ReviewModel } from '../models/Review'
+import { ReviewModel, type Review } from '../models/Review'
 import { ReviewStageModel } from '../models/ReviewStage'
-import { ScoreRecordModel, type ScoreRecord } from '../models/ScoreRecord'
+import { ScoreRecordModel, type DecisionWorkflowStatus, type ScoreRecord } from '../models/ScoreRecord'
 import { SubmissionModel } from '../models/Submission'
 import {
   DEFAULT_GPA_TABLE,
@@ -19,7 +19,7 @@ import { selectDpscdSnapshot } from './dpscdSnapshots'
 import { isWithdrawnSubmission } from './submissionStatus'
 import { resolveSubmissionRound, type CycleRoundInput } from './cycleRounds'
 import { createHash } from 'node:crypto'
-import { decisionConfigSchema } from './decisionConfig'
+import { decisionConfigSchema, type DecisionConfig } from './decisionConfig'
 import { resolveSchoolDecisions } from './decisionScoring'
 import { loadSchoolDirectory } from './schoolDirectory'
 import { buildRoutingContext } from './routingRun'
@@ -183,6 +183,64 @@ interface CompileInputs {
   now?: Date
 }
 
+function deriveDecisionWorkflowStatus(input: {
+  submission: { currentStageId?: string }
+  reviews: Review[]
+  config: DecisionConfig | null
+  decision: { choices: Array<{ rank: number, schoolId: string | null }> } | undefined
+  directory?: { schools: Array<{ id: string, name: string }>, effectiveAuthorities: Array<{ schoolId: string, userId: string }> }
+  inputsComplete: boolean
+  missingInputs: string[]
+}): DecisionWorkflowStatus {
+  const sourceStageIds = new Set(input.config?.sources.map(source => source.stageId) || [])
+  const inDecisionStage = Boolean(input.submission.currentStageId && sourceStageIds.has(input.submission.currentStageId))
+  const selectedSchools = (input.decision?.choices || [])
+    .filter(choice => choice.schoolId && input.config?.schoolIds.includes(choice.schoolId))
+    .map((choice) => {
+      const schoolId = choice.schoolId!
+      const authority = input.directory?.effectiveAuthorities.find(item => item.schoolId === schoolId)
+      const reviews = input.reviews.filter(review => sourceStageIds.has(review.stageId) && review.reviewerId === authority?.userId)
+      const completedReviews = reviews.filter(isCompletedReview)
+      const latest = [...reviews].sort((a, b) =>
+        new Date(b.completedAt || b.createdAt || 0).getTime() - new Date(a.completedAt || a.createdAt || 0).getTime()
+      )[0]
+      const completed = completedReviews.length > 0
+      return {
+        schoolId,
+        schoolName: input.directory?.schools.find(school => school.id === schoolId)?.name || schoolId,
+        rank: choice.rank,
+        primaryUserId: authority?.userId,
+        assigned: Boolean(authority?.userId && (reviews.some(review => review.isAssigned) || completed)),
+        completed,
+        reviewStatus: latest?.status,
+        reviewerId: latest?.reviewerId || authority?.userId,
+        entryId: latest?.entryId
+      }
+    })
+  const allAssigned = selectedSchools.length > 0 && selectedSchools.every(school => school.assigned)
+  const allReviewsCompleted = selectedSchools.length > 0 && selectedSchools.every(school => school.completed)
+  const status: DecisionWorkflowStatus['status'] = !input.config || !input.directory
+    ? 'configuration_incomplete'
+    : !input.inputsComplete
+        ? 'inputs_incomplete'
+        : !inDecisionStage
+            ? 'awaiting_stage'
+            : !allAssigned
+                ? 'awaiting_assignment'
+                : !allReviewsCompleted
+                    ? 'awaiting_reviews'
+                    : 'complete'
+  return {
+    status,
+    inputsComplete: input.inputsComplete,
+    missingInputs: input.missingInputs,
+    inDecisionStage,
+    allAssigned,
+    allReviewsCompleted,
+    schools: selectedSchools
+  }
+}
+
 export async function compileApplicationScores(input: CompileInputs): Promise<CompilationOutput> {
   const { cycleId, applicationId, config } = input
   const now = input.now || new Date()
@@ -330,6 +388,17 @@ export async function compileApplicationScores(input: CompileInputs): Promise<Co
     }
     const routingContext = decisionMode ? buildRoutingContext(submission, routingStages, submissionReviews, gpaRecord, resolveSubmissionRound(submission, rounds).key) : undefined
     const routingEvaluation = routingContext ? { completion: computeReviewCompletion(routingStages, routingContext).reviewCompletion, recommendation: routeSubmission(routingStages, routingContext) } : undefined
+    const decisionStatus = decisionMode
+      ? deriveDecisionWorkflowStatus({
+          submission,
+          reviews: rawReviewsBySubmission.get(submission.submissionId) || [],
+          config: decisionConfig.success ? decisionConfig.data : null,
+          decision,
+          directory,
+          inputsComplete: ready,
+          missingInputs
+        })
+      : null
     if (decision && routingEvaluation?.completion.some(entry => entry.required && !entry.complete)) decision.diagnostics.push('Published routing has incomplete required stages; see routing details')
     if (decision && routingEvaluation && (routingEvaluation.recommendation.reason === 'outcome' || routingEvaluation.recommendation.reason === 'final_stage')) decision.diagnostics.push('Routing stage outcomes are separate from authoritative per-school proposals')
     if (decision) decision.needsAttention = decision.diagnostics.length > 0
@@ -380,6 +449,7 @@ export async function compileApplicationScores(input: CompileInputs): Promise<Co
         inputsComplete: ready,
         missingInputs,
         decision: decisionMode ? decision || { schools: [], unattributedEvidence: [], choices: [], proposed: null, candidate: null, waitlists: [], diagnostics: ['Decision configuration required or invalid'], needsAttention: true } : null,
+        decisionStatus,
         decisionConfigSnapshot: snapshot || null,
         configFingerprint: configFingerprint || null,
         routingEvaluation: routingEvaluation || null,

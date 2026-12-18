@@ -11,7 +11,7 @@ vi.mock('../../utils/scoreCompilation', () => ({ compileApplicationScores: mocks
 type Handler = (event: unknown) => Promise<unknown>
 let download: Handler, preview: Handler, list: Handler
 const decision = { proposed: { schoolId: 'c', schoolName: 'School C', rank: 3 }, waitlists: [{ schoolId: 'a', schoolName: 'School A', rank: 1, aboveProposal: true }, { schoolId: 'b', schoolName: 'School B', rank: 2, aboveProposal: true }], diagnostics: [], schools: [{ schoolId: 'c', schoolName: 'School C', rank: 3, outcome: 'accept', primaryUserId: 'primary', controllingEntryIds: ['entry'], evidence: [{ entryId: 'entry', stageId: 'decision', reviewerId: 'primary', value: 'Accept', outcome: 'accept', authoritative: true }] }] }
-const record = { submissionId: 'sub', applicationId: 'app', placementPathway: 'decision', totalAppScore: null, totalMarygroveScore: null, decision, compiledAt: '2026-01-01' }
+const record = { submissionId: 'sub', applicationId: 'app', placementPathway: 'decision', totalAppScore: null, totalMarygroveScore: null, decision, decisionStatus: { status: 'complete', inputsComplete: true, missingInputs: [], inDecisionStage: true, allAssigned: true, allReviewsCompleted: true, schools: [{ schoolId: 'c', schoolName: 'School C', rank: 3, primaryUserId: 'primary', assigned: true, completed: true, reviewStatus: 'completed', reviewerId: 'primary', entryId: 'entry' }] }, compiledAt: '2026-01-01' }
 beforeAll(async () => {
   vi.stubGlobal('defineEventHandler', (handler: Handler) => handler)
   download = (await import('./export.get')).default as Handler
@@ -28,6 +28,8 @@ beforeEach(() => {
   vi.stubGlobal('createError', (value: object) => Object.assign(new Error(), value))
   mocks.distinct.mockResolvedValue(['withdrawn'])
   mocks.find.mockReturnValue({ sort: () => ({ limit: () => ({ lean: async () => [record] }) }) })
+  mocks.application.mockReturnValue({ lean: async () => ({ _id: 'app', name: 'App', placementPathway: 'decision', scoring: { components: ['gpa'] } }) })
+  mocks.submissions.mockReturnValue({ select: () => ({ lean: async () => [{ submissionId: 'sub', submissionIdInt: 42, currentStageId: 'decision', currentStageName: 'School Decision', mappedFields: { FullName: 'Student' } }] }) })
   mocks.audit.mockResolvedValue(undefined)
 })
 afterEach(() => vi.unstubAllGlobals())
@@ -37,7 +39,8 @@ describe('decision score routes', () => {
     const workbook = XLSX.read(result, { type: 'buffer' })
     const rows = XLSX.utils.sheet_to_json(workbook.Sheets.Scores!)
     expect(rows[0]).toMatchObject({ proposedSchool: 'School C', proposedChoice: 3, waitlists: '1: School A; 2: School B', proposalStatus: 'Proposed only — not final placement' })
-    expect(workbook.SheetNames).toEqual(['Scores', 'School decisions', 'Decision evidence'])
+    expect(workbook.SheetNames).toEqual(['Scores', 'School decisions', 'Decision status', 'Decision evidence'])
+    expect(XLSX.utils.sheet_to_json(workbook.Sheets['Decision status']!)[0]).toMatchObject({ school: 'School C', assigned: true, reviewCompleted: true })
     expect(XLSX.utils.sheet_to_json(workbook.Sheets['Decision evidence']!)[0]).toMatchObject({ reviewerId: 'primary', entryId: 'entry', controlling: true })
     expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ action: 'pii_export' }))
     expect(mocks.audit.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(setResponseHeader).mock.invocationCallOrder[0]!)
@@ -48,7 +51,7 @@ describe('decision score routes', () => {
     expect(setResponseHeader).not.toHaveBeenCalled()
   })
   it('exposes pathway-aware persisted results and excludes withdrawn records', async () => {
-    expect(await list({})).toEqual([record])
+    expect(await list({})).toMatchObject({ applicationName: 'App', placementPathway: 'decision', supportingComponents: ['gpa'], summary: { compiled: 1 }, records: [{ ...record, applicantName: 'Student', submissionIdInt: 42, currentStageName: 'School Decision' }] })
     expect(mocks.find).toHaveBeenCalledWith(expect.objectContaining({ submissionId: { $nin: ['withdrawn'] } }))
   })
   it('passes the application config to the read-only compiler and returns its decisions', async () => {

@@ -25,6 +25,9 @@ vi.mock('../../models/Submission', () => ({
   }
 }))
 
+const recordDisclosure = vi.hoisted(() => vi.fn(async () => {}))
+vi.mock('../../utils/disclosureAudit', () => ({ recordDisclosure }))
+
 let handler: (event: unknown) => Promise<unknown>
 const connectDb = vi.fn(async () => {})
 
@@ -130,6 +133,7 @@ describe('GET /api/data/applicants', () => {
     expect(metadataQuery.select).toHaveBeenCalledWith('externalId name')
     expect(CycleModel.find).toHaveBeenCalledWith({ _id: { $in: ['cycle-1', 'cycle-2'] } })
     expect(cycleQuery.select).toHaveBeenCalledWith('_id year')
+    expect(recordDisclosure).toHaveBeenCalledWith(expect.objectContaining({ action: 'data_api_disclosure', entityType: 'applicants' }))
     expect(result).toEqual({
       applicants: [
         {

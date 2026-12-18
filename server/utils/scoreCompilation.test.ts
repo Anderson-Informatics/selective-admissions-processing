@@ -56,13 +56,14 @@ describe('decision compilation', () => {
   const application = { placementPathway: 'decision', rounds: [], decisionScoring: { preferenceFields: ['FirstChoiceSchool'], schoolIds: ['school'], sources: [{ stageId: 'decision', kind: 'field', field: 'Decision', accept: ['Accept'], decline: ['Decline'], waitlist: ['Waitlist'] }] } }
   function fixture() {
     vi.mocked(loadSchoolDirectory).mockResolvedValue({ schools: [{ id: 'school', name: 'School', aliases: [], active: true }], representatives: [{ userId: 'primary', schoolIds: ['school'], active: true }], authorities: [], effectiveAuthorities: [{ schoolId: 'school', userId: 'primary', applicationId: '', version: 1 }], members: [{ userId: 'primary', name: 'Primary' }] } as never)
-    mockData({ submissions: [{ submissionId: 'sub', applicationId: 'app', mappedFields: { FirstChoiceSchool: 'School' } }], reviews: [{ submissionId: 'sub', applicationId: 'app', stageId: 'decision', entryId: 'entry', reviewerId: 'primary', status: 'completed', completedAt: new Date('2026-01-01'), mappedData: { Decision: 'Accept' } }], essayStages: [{ stageId: 'decision', name: 'Decision', order: 1, role: 'work', routing: { enabled: true, statusRules: [], outcomeRules: [] } }] })
+    mockData({ submissions: [{ submissionId: 'sub', applicationId: 'app', mappedFields: { FirstChoiceSchool: 'School' } }], reviews: [{ submissionId: 'sub', applicationId: 'app', stageId: 'decision', entryId: 'entry', reviewerId: 'primary', status: 'completed', isAssigned: true, completedAt: new Date('2026-01-01'), mappedData: { Decision: 'Accept' } }], essayStages: [{ stageId: 'decision', name: 'Decision', order: 1, role: 'work', routing: { enabled: true, statusRules: [], outcomeRules: [] } }] })
   }
   it('proposes despite incomplete supporting inputs with null aggregate totals', async () => {
     fixture()
     const output = await compileApplicationScores({ cycleId: 'cycle', applicationId: 'app', application, config: normalizeScoringConfig({ components: ['exam'] }) })
     const record = output.records[0]!.record
     expect(record).toMatchObject({ inputsComplete: false, missingInputs: ['exam'], totalAppScore: null, totalMarygroveScore: null, decision: { proposed: { schoolId: 'school', rank: 1 } } })
+    expect(record.decisionStatus).toMatchObject({ status: 'inputs_incomplete', inDecisionStage: false, allAssigned: true, allReviewsCompleted: true })
     expect(record.decision?.diagnostics.join(' ')).toContain('Supporting inputs incomplete')
     expect(record.routingEvaluation?.recommendation).toMatchObject({ action: 'move', toStageId: 'decision' })
     expect(record.configFingerprint).toHaveLength(64)
@@ -74,6 +75,23 @@ describe('decision compilation', () => {
     vi.mocked(HSPTResultModel.find).mockReturnValue(lean([{ linkedSubmissionId: 'sub', overall: 50 }]) as never)
     const output = await compileApplicationScores({ cycleId: 'cycle', applicationId: 'app', application, config: normalizeScoringConfig({ components: ['exam'] }) })
     expect(output.records[0]?.record).toMatchObject({ inputsComplete: true, exam: { overall: 50 }, totalAppScore: null })
+  })
+  it('tracks School Decision stage, assignments, and review completion', async () => {
+    fixture()
+    const submission = { submissionId: 'sub', applicationId: 'app', currentStageId: 'decision', mappedFields: { FirstChoiceSchool: 'School' } }
+    const stages = [{ stageId: 'decision', name: 'Decision', order: 1, role: 'work', routing: { enabled: true, statusRules: [], outcomeRules: [] } }]
+
+    mockData({ submissions: [{ ...submission, currentStageId: 'mapping' }], reviews: [], essayStages: stages })
+    let output = await compileApplicationScores({ cycleId: 'cycle', applicationId: 'app', application, config: normalizeScoringConfig({ components: [] }) })
+    expect(output.records[0]?.record.decisionStatus?.status).toBe('awaiting_stage')
+
+    mockData({ submissions: [submission], reviews: [], essayStages: stages })
+    output = await compileApplicationScores({ cycleId: 'cycle', applicationId: 'app', application, config: normalizeScoringConfig({ components: [] }) })
+    expect(output.records[0]?.record.decisionStatus).toMatchObject({ status: 'awaiting_assignment', schools: [{ schoolId: 'school', assigned: false, completed: false }] })
+
+    mockData({ submissions: [submission], reviews: [{ submissionId: 'sub', applicationId: 'app', stageId: 'decision', entryId: 'entry', reviewerId: 'primary', status: 'in_progress', isAssigned: true }], essayStages: stages })
+    output = await compileApplicationScores({ cycleId: 'cycle', applicationId: 'app', application, config: normalizeScoringConfig({ components: [] }) })
+    expect(output.records[0]?.record.decisionStatus).toMatchObject({ status: 'awaiting_reviews', schools: [{ assigned: true, completed: false, reviewStatus: 'in_progress' }] })
   })
   it('uses identical decision values for persisted compilation and preview, with no dry-run writes', async () => {
     fixture()

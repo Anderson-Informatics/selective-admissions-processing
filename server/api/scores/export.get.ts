@@ -26,6 +26,10 @@ export default defineEventHandler(async (event) => {
     proposedSchool: record.decision?.proposed?.schoolName,
     proposedChoice: record.decision?.proposed?.rank,
     proposalStatus: record.decision ? 'Proposed only — not final placement' : undefined,
+    decisionWorkflowStatus: record.decisionStatus?.status,
+    inDecisionStage: record.decisionStatus?.inDecisionStage,
+    allSchoolReviewsAssigned: record.decisionStatus?.allAssigned,
+    allSchoolReviewsCompleted: record.decisionStatus?.allReviewsCompleted,
     waitlists: record.decision?.waitlists.map(item => `${item.rank ?? 'Unranked'}: ${item.schoolName}`).join('; '),
     decisionWarnings: record.decision?.diagnostics.join('; '),
     configFingerprint: record.configFingerprint,
@@ -72,6 +76,23 @@ export default defineEventHandler(async (event) => {
     evidenceCount: school.evidence.length, compiledAt: record.compiledAt, configFingerprint: record.configFingerprint, status: 'Proposed only — not final placement'
   })))
   if (decisions.length) XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(decisions), 'School decisions')
+  const decisionStatuses = records.flatMap(record => (record.decisionStatus?.schools || []).map(school => ({
+    applicationId: record.applicationId,
+    submissionId: record.submissionId,
+    workflowStatus: record.decisionStatus?.status,
+    inDecisionStage: record.decisionStatus?.inDecisionStage,
+    schoolId: school.schoolId,
+    school: school.schoolName,
+    choice: school.rank,
+    primaryUserId: school.primaryUserId,
+    assigned: school.assigned,
+    reviewCompleted: school.completed,
+    reviewStatus: school.reviewStatus,
+    reviewerId: school.reviewerId,
+    entryId: school.entryId,
+    compiledAt: record.compiledAt
+  })))
+  if (decisionStatuses.length) XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(decisionStatuses), 'Decision status')
   const evidence = records.flatMap(record => [
     ...(record.decision?.schools || []).flatMap(school => school.evidence.map(item => ({ submissionId: record.submissionId, applicationId: record.applicationId, schoolId: school.schoolId, ...item, value: typeof item.value === 'object' ? JSON.stringify(item.value) : item.value, controlling: school.controllingEntryIds.includes(item.entryId) }))),
     ...(record.decision?.unattributedEvidence || []).map(item => ({ submissionId: record.submissionId, applicationId: record.applicationId, schoolId: '', ...item, value: typeof item.value === 'object' ? JSON.stringify(item.value) : item.value, controlling: false }))
