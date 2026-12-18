@@ -13,7 +13,7 @@ import { ReviewModel } from '../models/Review'
 import { RoutingBatchModel } from '../models/RoutingBatch'
 import { JobModel } from '../models/Job'
 import { MetadataModel } from '../models/Metadata'
-import { assignSubmissionReviewers } from './submittable'
+import { assignSubmissionReviewers, fetchTeam } from './submittable'
 
 vi.mock('./routingBatches', () => ({ runRoutingBatches: vi.fn() }))
 vi.mock('./extraction', () => ({ extractFormSubmissions: vi.fn() }))
@@ -22,7 +22,7 @@ vi.mock('./reviewCompletionRefresh', () => ({ refreshReviewCompletion: vi.fn() }
 vi.mock('./routingRun', () => ({ evaluateCycleSubmissions: vi.fn() }))
 vi.mock('./essayExport', () => ({ buildEssayExport: vi.fn() }))
 vi.mock('./exportFiles', () => ({ persistJobExport: vi.fn(async (_jobId: string, file: { name?: string } | undefined) => ({ name: file?.name, exportFileId: 'ef-1' })) }))
-vi.mock('./submittable', () => ({ addSubmissionLabelBulk: vi.fn(), removeSubmissionLabel: vi.fn(), assignSubmissionReviewers: vi.fn() }))
+vi.mock('./submittable', () => ({ addSubmissionLabelBulk: vi.fn(), removeSubmissionLabel: vi.fn(), assignSubmissionReviewers: vi.fn(), fetchTeam: vi.fn() }))
 vi.mock('../models/Application', () => ({ ApplicationModel: { find: vi.fn() } }))
 vi.mock('../models/ReviewStage', () => ({ ReviewStageModel: { find: vi.fn() } }))
 vi.mock('../models/Submission', () => ({ SubmissionModel: { find: vi.fn() } }))
@@ -100,6 +100,10 @@ function mockEssayStageContext() {
 }
 
 describe('Clear completed essay assignments', () => {
+  beforeEach(() => {
+    vi.mocked(fetchTeam).mockResolvedValue([{ userId: 'u1', email: 'a@x' }, { userId: 'u2', email: 'b@x' }] as never)
+  })
+
   it('unassigns each reviewer only from submissions they completed', async () => {
     mockEssayStageContext()
     vi.mocked(SubmissionModel.find).mockReturnValue({ select: () => ({ lean: async () => [
@@ -154,6 +158,24 @@ describe('Clear completed essay assignments', () => {
     const result = await runEssayUnassignReviewers(options)
     expect(assignSubmissionReviewers).not.toHaveBeenCalled()
     expect(result).toMatchObject({ reviewers: 0, unassigned: 0, skippedReviewers: 1 })
+  })
+
+  it('skips reviewers who are no longer team members without calling Submittable', async () => {
+    mockEssayStageContext()
+    vi.mocked(SubmissionModel.find).mockReturnValue({ select: () => ({ lean: async () => [
+      { submissionId: 's1', status: 'active' },
+      { submissionId: 's2', status: 'active' }
+    ] }) } as never)
+    vi.mocked(ReviewModel.find).mockReturnValue({ select: () => ({ lean: async () => [
+      { submissionId: 's1', reviewerId: 'u1', status: 'completed', completedAt: new Date() },
+      { submissionId: 's2', reviewerId: 'u9', status: 'completed', completedAt: new Date() }
+    ] }) } as never)
+    vi.mocked(MetadataModel.find).mockReturnValue({ select: () => ({ lean: async () => [] }) } as never)
+
+    const result = await runEssayUnassignReviewers(options)
+    expect(assignSubmissionReviewers).toHaveBeenCalledTimes(1)
+    expect(assignSubmissionReviewers).toHaveBeenCalledWith({ submissionIds: ['s1'], unAssignTeamMemberUserIds: ['u1'] }, undefined)
+    expect(result).toMatchObject({ reviewers: 1, unassigned: 1, inactiveReviewers: 1, failures: [] })
   })
 
   it('makes no Submittable calls on dry run', async () => {

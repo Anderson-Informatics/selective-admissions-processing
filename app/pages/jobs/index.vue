@@ -195,8 +195,8 @@ function formatResult(job: Job) {
     return `${inEssayStage} in essay stage — ${routing.moves || 0} moved, ${routing.noAction || 0} unchanged`
   }
   if (job.type === 'essay_unassign_reviewers') {
-    const { unassigned = 0, reviewers = 0, submissions = 0, failures = [], dryRun = false } = job.result as { unassigned?: number, reviewers?: number, submissions?: number, failures?: unknown[], dryRun?: boolean }
-    return `${unassigned} assignments ${dryRun ? 'would be' : ''} cleared — ${reviewers} reviewers across ${submissions} submissions, ${failures.length} failures${dryRun ? ' (dry run)' : ''}`
+    const { unassigned = 0, reviewers = 0, submissions = 0, inactiveReviewers = 0, failures = [], dryRun = false } = job.result as { unassigned?: number, reviewers?: number, submissions?: number, inactiveReviewers?: number, failures?: unknown[], dryRun?: boolean }
+    return `${unassigned} assignments ${dryRun ? 'would be' : ''} cleared — ${reviewers} reviewers across ${submissions} submissions, ${inactiveReviewers} former reviewers skipped, ${failures.length} failures${dryRun ? ' (dry run)' : ''}`
   }
   return JSON.stringify(job.result).slice(0, 100)
 }

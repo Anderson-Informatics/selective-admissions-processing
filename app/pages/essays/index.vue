@@ -64,6 +64,7 @@ interface EssayJob {
     reviewers?: number
     submissions?: number
     skippedReviewers?: number
+    inactiveReviewers?: number
     dryRun?: boolean
     routing?: { evaluated?: number, moves?: number, noAction?: number, backwardMoves?: number }
     stats?: EssayStats
@@ -509,7 +510,7 @@ const overallSorting = ref([{ id: 'completed', desc: true }])
       </h2>
       <p class="text-muted">
         {{ lastJob.result.unassigned ?? 0 }} assignments {{ lastJob.result.dryRun ? 'would be' : '' }} cleared —
-        {{ lastJob.result.reviewers ?? 0 }} reviewers across {{ lastJob.result.submissions ?? 0 }} submissions<span v-if="lastJob.result.skippedReviewers">, {{ lastJob.result.skippedReviewers }} reviews skipped (reviewer not resolvable)</span>.
+        {{ lastJob.result.reviewers ?? 0 }} reviewers across {{ lastJob.result.submissions ?? 0 }} submissions<span v-if="lastJob.result.inactiveReviewers">, {{ lastJob.result.inactiveReviewers }} reviewers no longer on the team skipped</span><span v-if="lastJob.result.skippedReviewers">, {{ lastJob.result.skippedReviewers }} reviews skipped (reviewer not resolvable)</span>.
       </p>
       <p
         v-if="lastJob.result.failures?.length"

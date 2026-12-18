@@ -17,6 +17,7 @@ import type { RoutingExecutionResult } from './routingExecutor'
 import {
   addSubmissionLabelBulk,
   assignSubmissionReviewers,
+  fetchTeam,
   moveSubmissionToStage,
   moveSubmissionsToStage,
   removeSubmissionLabel,
@@ -321,6 +322,7 @@ export interface EssayUnassignResult {
   submissions: number
   unassigned: number
   skippedReviewers: number
+  inactiveReviewers: number
   failures: { reviewerId: string, error: string }[]
   dryRun: boolean
 }
@@ -372,6 +374,25 @@ export async function runEssayUnassignReviewers(options: EssayJobOptions & { dry
     submissionIdsByReviewer.set(userId, ids)
   }
 
+  // Former reviewers whose entries remain in Submittable are no longer team
+  // members; the assignments API 400s on them, so filter them out up front.
+  let teamUserIds: Set<string> | undefined
+  try {
+    const team = await fetchTeam(options.submittable)
+    if (team.length) teamUserIds = new Set(team.map(member => member.userId))
+  } catch {
+    // Roster unavailable — proceed and let per-reviewer failures surface instead.
+  }
+  let inactiveReviewers = 0
+  if (teamUserIds) {
+    for (const userId of [...submissionIdsByReviewer.keys()]) {
+      if (!teamUserIds.has(userId)) {
+        inactiveReviewers += 1
+        submissionIdsByReviewer.delete(userId)
+      }
+    }
+  }
+
   const clearedSubmissions = new Set<string>()
   const failures: { reviewerId: string, error: string }[] = []
   let unassigned = 0
@@ -411,6 +432,7 @@ export async function runEssayUnassignReviewers(options: EssayJobOptions & { dry
     submissions: clearedSubmissions.size,
     unassigned,
     skippedReviewers,
+    inactiveReviewers,
     failures,
     dryRun
   }
