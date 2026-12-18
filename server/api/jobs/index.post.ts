@@ -70,6 +70,14 @@ export default defineEventHandler(async (event) => {
     body.payload = { applicationId: payload.applicationId, dryRun: payload.dryRun === true, skipInternalFormSync: payload.skipInternalFormSync === true }
   }
 
+  if (body.type === 'essay_unassign_reviewers') {
+    const payload = body.payload || {}
+    if (payload.dryRun != null && typeof payload.dryRun !== 'boolean') {
+      throw createError({ statusCode: 400, statusMessage: 'Invalid dry-run setting' })
+    }
+    body.payload = { dryRun: payload.dryRun === true }
+  }
+
   if (ESSAY_JOB_TYPES.includes(body.type)) {
     const active = await hasConflictingJob(body.type, body.cycleId)
     if (active) {

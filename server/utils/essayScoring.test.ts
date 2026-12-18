@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { runEssayFinishScoring } from './essayScoring'
+import { runEssayFinishScoring, runEssayUnassignReviewers } from './essayScoring'
 import { runRoutingBatches } from './routingBatches'
 import { extractFormSubmissions } from './extraction'
 import { mapFormResponsesForCycle } from './responseMapping'
@@ -12,6 +12,8 @@ import { SubmissionModel } from '../models/Submission'
 import { ReviewModel } from '../models/Review'
 import { RoutingBatchModel } from '../models/RoutingBatch'
 import { JobModel } from '../models/Job'
+import { MetadataModel } from '../models/Metadata'
+import { assignSubmissionReviewers } from './submittable'
 
 vi.mock('./routingBatches', () => ({ runRoutingBatches: vi.fn() }))
 vi.mock('./extraction', () => ({ extractFormSubmissions: vi.fn() }))
@@ -20,7 +22,7 @@ vi.mock('./reviewCompletionRefresh', () => ({ refreshReviewCompletion: vi.fn() }
 vi.mock('./routingRun', () => ({ evaluateCycleSubmissions: vi.fn() }))
 vi.mock('./essayExport', () => ({ buildEssayExport: vi.fn() }))
 vi.mock('./exportFiles', () => ({ persistJobExport: vi.fn(async (_jobId: string, file: { name?: string } | undefined) => ({ name: file?.name, exportFileId: 'ef-1' })) }))
-vi.mock('./submittable', () => ({ addSubmissionLabelBulk: vi.fn(), removeSubmissionLabel: vi.fn() }))
+vi.mock('./submittable', () => ({ addSubmissionLabelBulk: vi.fn(), removeSubmissionLabel: vi.fn(), assignSubmissionReviewers: vi.fn() }))
 vi.mock('../models/Application', () => ({ ApplicationModel: { find: vi.fn() } }))
 vi.mock('../models/ReviewStage', () => ({ ReviewStageModel: { find: vi.fn() } }))
 vi.mock('../models/Submission', () => ({ SubmissionModel: { find: vi.fn() } }))
@@ -89,5 +91,103 @@ describe('Finish Scoring batching', () => {
     expect(result).toMatchObject({ status: 'completed', result: { inEssayStage: 501, routing: { moves: 2, actionsApplied: { assignments: 2 } } } })
     expect(buildEssayExport).toHaveBeenCalledWith(expect.objectContaining({ movedSubmissions: moves, stats: expect.objectContaining({ overall: expect.any(Object) }) }))
     expect(extractFormSubmissions).not.toHaveBeenCalled()
+  })
+})
+
+function mockEssayStageContext() {
+  vi.mocked(ReviewStageModel.find).mockReturnValue({ lean: async () => [{ applicationId: 'app', stageId: 'essay', name: 'Essay Scoring', formId: 'review' }] } as never)
+  vi.mocked(ApplicationModel.find).mockReturnValue({ lean: async () => [{ _id: 'app', name: '9th Grade' }] } as never)
+}
+
+describe('Clear completed essay assignments', () => {
+  it('unassigns each reviewer only from submissions they completed', async () => {
+    mockEssayStageContext()
+    vi.mocked(SubmissionModel.find).mockReturnValue({ select: () => ({ lean: async () => [
+      { submissionId: 's1', status: 'active' },
+      { submissionId: 's2', status: 'active' },
+      { submissionId: 's3', status: 'Withdrawn' }
+    ] }) } as never)
+    vi.mocked(ReviewModel.find).mockReturnValue({ select: () => ({ lean: async () => [
+      { submissionId: 's1', reviewerId: 'u1', status: 'completed', completedAt: new Date() },
+      { submissionId: 's2', reviewerId: 'u1', status: 'completed', completedAt: new Date() },
+      { submissionId: 's1', reviewerId: 'u2', status: 'completed', completedAt: new Date() },
+      { submissionId: 's2', reviewerId: 'u2', status: 'in_progress' }
+    ] }) } as never)
+    vi.mocked(MetadataModel.find).mockReturnValue({ select: () => ({ lean: async () => [] }) } as never)
+
+    const result = await runEssayUnassignReviewers(options)
+    expect(extractFormSubmissions).toHaveBeenCalledWith('cycle', 'review', expect.any(Function), undefined)
+    expect(vi.mocked(assignSubmissionReviewers).mock.calls).toEqual([
+      [{ submissionIds: ['s1', 's2'], unAssignTeamMemberUserIds: ['u1'] }, undefined],
+      [{ submissionIds: ['s1'], unAssignTeamMemberUserIds: ['u2'] }, undefined]
+    ])
+    expect(result).toMatchObject({ completedReviews: 3, reviewers: 2, submissions: 2, unassigned: 3, skippedReviewers: 0, failures: [], dryRun: false })
+  })
+
+  it('resolves reviewers without reviewerId via team email and skips withdrawn submissions', async () => {
+    mockEssayStageContext()
+    vi.mocked(SubmissionModel.find).mockReturnValue({ select: () => ({ lean: async () => [
+      { submissionId: 's1', status: 'active' },
+      { submissionId: 's3', status: 'Withdrawn' }
+    ] }) } as never)
+    vi.mocked(ReviewModel.find).mockReturnValue({ select: () => ({ lean: async () => [
+      { submissionId: 's1', createdBy: 'rev@example.org', status: 'completed', completedAt: new Date() }
+    ] }) } as never)
+    vi.mocked(MetadataModel.find).mockReturnValue({ select: () => ({ lean: async () => [
+      { externalId: 'u1', data: { email: 'rev@example.org' } }
+    ] }) } as never)
+
+    const result = await runEssayUnassignReviewers(options)
+    expect(ReviewModel.find).toHaveBeenCalledWith(expect.objectContaining({ submissionId: { $in: ['s1'] } }))
+    expect(assignSubmissionReviewers).toHaveBeenCalledWith({ submissionIds: ['s1'], unAssignTeamMemberUserIds: ['u1'] }, undefined)
+    expect(result).toMatchObject({ reviewers: 1, submissions: 1, unassigned: 1 })
+  })
+
+  it('counts unresolvable reviewers as skipped', async () => {
+    mockEssayStageContext()
+    vi.mocked(SubmissionModel.find).mockReturnValue({ select: () => ({ lean: async () => [{ submissionId: 's1', status: 'active' }] }) } as never)
+    vi.mocked(ReviewModel.find).mockReturnValue({ select: () => ({ lean: async () => [
+      { submissionId: 's1', status: 'completed', completedAt: new Date() }
+    ] }) } as never)
+    vi.mocked(MetadataModel.find).mockReturnValue({ select: () => ({ lean: async () => [] }) } as never)
+
+    const result = await runEssayUnassignReviewers(options)
+    expect(assignSubmissionReviewers).not.toHaveBeenCalled()
+    expect(result).toMatchObject({ reviewers: 0, unassigned: 0, skippedReviewers: 1 })
+  })
+
+  it('makes no Submittable calls on dry run', async () => {
+    mockEssayStageContext()
+    vi.mocked(SubmissionModel.find).mockReturnValue({ select: () => ({ lean: async () => [{ submissionId: 's1', status: 'active' }] }) } as never)
+    vi.mocked(ReviewModel.find).mockReturnValue({ select: () => ({ lean: async () => [
+      { submissionId: 's1', reviewerId: 'u1', status: 'completed', completedAt: new Date() }
+    ] }) } as never)
+    vi.mocked(MetadataModel.find).mockReturnValue({ select: () => ({ lean: async () => [] }) } as never)
+
+    const result = await runEssayUnassignReviewers({ ...options, dryRun: true })
+    expect(assignSubmissionReviewers).not.toHaveBeenCalled()
+    expect(result).toMatchObject({ unassigned: 1, submissions: 1, dryRun: true })
+  })
+
+  it('captures per-reviewer failures and continues', async () => {
+    mockEssayStageContext()
+    vi.mocked(SubmissionModel.find).mockReturnValue({ select: () => ({ lean: async () => [
+      { submissionId: 's1', status: 'active' },
+      { submissionId: 's2', status: 'active' }
+    ] }) } as never)
+    vi.mocked(ReviewModel.find).mockReturnValue({ select: () => ({ lean: async () => [
+      { submissionId: 's1', reviewerId: 'u1', status: 'completed', completedAt: new Date() },
+      { submissionId: 's2', reviewerId: 'u2', status: 'completed', completedAt: new Date() }
+    ] }) } as never)
+    vi.mocked(MetadataModel.find).mockReturnValue({ select: () => ({ lean: async () => [] }) } as never)
+    vi.mocked(assignSubmissionReviewers)
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockResolvedValueOnce(undefined as never)
+
+    const result = await runEssayUnassignReviewers(options)
+    expect(assignSubmissionReviewers).toHaveBeenCalledTimes(2)
+    expect(result.unassigned).toBe(1)
+    expect(result.submissions).toBe(1)
+    expect(result.failures).toEqual([{ reviewerId: 'u1', error: 'boom' }])
   })
 })

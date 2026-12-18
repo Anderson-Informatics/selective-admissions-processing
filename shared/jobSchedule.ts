@@ -11,7 +11,8 @@ export const scheduledJobs = [
   { type: 'run_routing', label: 'Run routing' },
   { type: 'essay_begin_scoring', label: 'Essay — Begin Scoring' },
   { type: 'essay_update_scoring', label: 'Essay — Update Scoring' },
-  { type: 'essay_finish_scoring', label: 'Essay — Finish Scoring' }
+  { type: 'essay_finish_scoring', label: 'Essay — Finish Scoring' },
+  { type: 'essay_unassign_reviewers', label: 'Essay — Clear Assignments' }
 ] as const
 export type ScheduledJobType = typeof scheduledJobs[number]['type']
 export const prerequisites: Partial<Record<ScheduledJobType, ScheduledJobType>> = {

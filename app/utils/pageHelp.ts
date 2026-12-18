@@ -45,9 +45,9 @@ export const pageHelp = {
   essays: {
     title: 'Essays',
     purpose: 'Manage the essay-review workflow and follow reviewer progress for the selected admission cycle.',
-    tasks: ['See essay review progress, reviewer activity, and scoring summaries.', 'Begin Scoring refreshes data, moves submissions with required unfinished essay reviews into the essay stage, and updates essay labels.', 'Update Scoring refreshes data and updates essay labels without moving submissions.', 'Finish Scoring refreshes data and labels, then moves submissions currently in the essay stage to their earliest required unfinished stage.', 'Download the available Excel export for the scoring job.'],
+    tasks: ['See essay review progress, reviewer activity, and scoring summaries.', 'Begin Scoring refreshes data, moves submissions with required unfinished essay reviews into the essay stage, and updates essay labels.', 'Update Scoring refreshes data and updates essay labels without moving submissions.', 'Finish Scoring refreshes data and labels, then moves submissions currently in the essay stage to their earliest required unfinished stage.', 'Clear Assignments removes each reviewer’s Submittable assignment on submissions where their essay review is already complete, so remaining assignments show only outstanding work.', 'Download the available Excel export for the scoring job.'],
     gettingStarted: 'Select a cycle and check that an essay review stage is configured. Review the current progress before choosing a scoring action, and read its confirmation carefully.',
-    important: ['Scoring actions run in the background and can update labels in Submittable. Begin Scoring and Finish Scoring can also move submissions between stages.', 'These controls manage the review workflow; they are not buttons for entering an individual reviewer’s essay score.']
+    important: ['Scoring actions run in the background and can update labels in Submittable. Begin Scoring and Finish Scoring can also move submissions between stages.', 'Clear Assignments writes to Submittable and only touches completed reviews; reviewers keep assignments on submissions they have not finished.', 'These controls manage the review workflow; they are not buttons for entering an individual reviewer’s essay score.']
   },
   hspt: {
     title: 'HSPT Upload & Matching',

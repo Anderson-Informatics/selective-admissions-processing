@@ -16,6 +16,7 @@ import { normalizeRoutingConfig } from './routingConfig'
 import type { RoutingExecutionResult } from './routingExecutor'
 import {
   addSubmissionLabelBulk,
+  assignSubmissionReviewers,
   moveSubmissionToStage,
   moveSubmissionsToStage,
   removeSubmissionLabel,
@@ -23,7 +24,7 @@ import {
 } from './submittable'
 import { buildEssayExport } from './essayExport'
 import { persistJobExport } from './exportFiles'
-import { buildEssayStats, reviewerKey, type EssayStats } from './essayStats'
+import { buildEssayStats, isCompletedReview, reviewerKey, type EssayStats } from './essayStats'
 import { isWithdrawnSubmission } from './submissionStatus'
 import { isConflictOfInterestReview } from './routingEvaluator'
 
@@ -307,6 +308,111 @@ export async function runEssayBeginScoring(options: EssayJobOptions) {
     failures: [...failures, ...labelSync.failures],
     labelSync: { added: labelSync.labelsAdded, removed: labelSync.labelsRemoved },
     stats
+  }
+}
+
+export interface EssayUnassignResult {
+  applicationId: string
+  applicationName: string
+  essayStageId: string
+  essayStageName: string
+  completedReviews: number
+  reviewers: number
+  submissions: number
+  unassigned: number
+  skippedReviewers: number
+  failures: { reviewerId: string, error: string }[]
+  dryRun: boolean
+}
+
+export async function runEssayUnassignReviewers(options: EssayJobOptions & { dryRun?: boolean }): Promise<EssayUnassignResult> {
+  const setProgress = options.setProgress || (async () => {})
+  const dryRun = options.dryRun === true
+  const ctx = await resolveEssayContext(options.cycleId)
+
+  if (ctx.essayFormId) {
+    await setProgress({ phase: 'extracting', message: 'Re-extracting essay reviews from Submittable' })
+    await extractFormSubmissions(options.cycleId, ctx.essayFormId, setProgress, options.submittable)
+  }
+
+  const submissions = await SubmissionModel.find({ cycleId: options.cycleId, applicationId: ctx.applicationId })
+    .select('submissionId status')
+    .lean()
+  const activeSubmissionIds = submissions.filter(submission => !isWithdrawnSubmission(submission)).map(submission => submission.submissionId)
+  const reviews = await ReviewModel.find({
+    cycleId: options.cycleId,
+    applicationId: ctx.applicationId,
+    stageId: ctx.essayStageId,
+    submissionId: { $in: activeSubmissionIds }
+  })
+    .select('submissionId reviewerId createdBy status completedAt')
+    .lean()
+  const completed = reviews.filter(isCompletedReview)
+
+  const emailKeys = [...new Set(completed.map(review => (!review.reviewerId && review.createdBy ? review.createdBy : undefined)).filter((key): key is string => Boolean(key)))]
+  const userIdByEmail = new Map<string, string>()
+  if (emailKeys.length) {
+    const team = await MetadataModel.find({ 'type': 'team', 'data.email': { $in: emailKeys } }).select('externalId data').lean()
+    for (const member of team) {
+      const email = (member.data as { email?: string } | undefined)?.email
+      if (email && member.externalId) userIdByEmail.set(email, member.externalId)
+    }
+  }
+
+  const submissionIdsByReviewer = new Map<string, Set<string>>()
+  let skippedReviewers = 0
+  for (const review of completed) {
+    const userId = review.reviewerId || (review.createdBy ? userIdByEmail.get(review.createdBy) : undefined)
+    if (!userId) {
+      skippedReviewers += 1
+      continue
+    }
+    const ids = submissionIdsByReviewer.get(userId) || new Set<string>()
+    ids.add(review.submissionId)
+    submissionIdsByReviewer.set(userId, ids)
+  }
+
+  const clearedSubmissions = new Set<string>()
+  const failures: { reviewerId: string, error: string }[] = []
+  let unassigned = 0
+  let processed = 0
+  const total = submissionIdsByReviewer.size
+  for (const [userId, submissionIds] of submissionIdsByReviewer) {
+    if (!dryRun) {
+      try {
+        await assignSubmissionReviewers({ submissionIds: [...submissionIds], unAssignTeamMemberUserIds: [userId] }, options.submittable)
+        unassigned += submissionIds.size
+        for (const id of submissionIds) clearedSubmissions.add(id)
+      } catch (error) {
+        failures.push({ reviewerId: userId, error: error instanceof Error ? error.message : String(error) })
+      }
+    } else {
+      unassigned += submissionIds.size
+      for (const id of submissionIds) clearedSubmissions.add(id)
+    }
+    processed += 1
+    await setProgress({
+      phase: 'unassigning',
+      processed,
+      total,
+      percent: total ? Math.round((processed / total) * 100) : 100,
+      message: `Cleared assignments for ${processed} / ${total} reviewers`
+    })
+  }
+  await setProgress({ phase: 'completed', percent: 100, message: `${dryRun ? 'Dry run: ' : ''}${unassigned} assignments cleared` })
+
+  return {
+    applicationId: ctx.applicationId,
+    applicationName: ctx.applicationName,
+    essayStageId: ctx.essayStageId,
+    essayStageName: ctx.essayStageName,
+    completedReviews: completed.length,
+    reviewers: submissionIdsByReviewer.size,
+    submissions: clearedSubmissions.size,
+    unassigned,
+    skippedReviewers,
+    failures,
+    dryRun
   }
 }
 

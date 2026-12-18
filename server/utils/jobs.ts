@@ -36,6 +36,7 @@ export const JOB_TYPES: { value: JobType, label: string }[] = [
   { value: 'essay_begin_scoring', label: 'Essay — Begin Scoring' },
   { value: 'essay_update_scoring', label: 'Essay — Update Scoring' },
   { value: 'essay_finish_scoring', label: 'Essay — Finish Scoring' },
+  { value: 'essay_unassign_reviewers', label: 'Essay — Clear completed assignments' },
   { value: 'registration_sync', label: 'Registration sync' },
   { value: 'exam_schedule_finalize', label: 'Exam schedule — finalize & send' },
   { value: 'exam_schedule_reschedule', label: 'Exam schedule — reschedule no-shows' },
@@ -617,6 +618,19 @@ const jobHandlers: Record<JobType, (job: HydratedDocument<Job>, context: JobCont
       setProgress,
       submittable
     }, job)
+  },
+
+  essay_unassign_reviewers: async (job, { setProgress, submittable }) => {
+    const { runEssayUnassignReviewers } = await import('./essayScoring')
+    const result = await runEssayUnassignReviewers({
+      cycleId: job.cycleId,
+      actor: job.createdBy,
+      jobId: String(job._id),
+      setProgress,
+      submittable,
+      dryRun: job.payload?.dryRun === true
+    })
+    return { result }
   },
 
   registration_sync: async (job, { setProgress, registrationApiKey, registrationBaseUrl }) => {

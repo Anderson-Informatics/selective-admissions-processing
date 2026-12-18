@@ -59,7 +59,12 @@ interface EssayJob {
     complete?: number
     inEssayStage?: number
     labelSync?: { added: number, removed: number }
-    failures?: { submissionId: string, error: string }[]
+    failures?: { submissionId?: string, reviewerId?: string, error: string }[]
+    unassigned?: number
+    reviewers?: number
+    submissions?: number
+    skippedReviewers?: number
+    dryRun?: boolean
     routing?: { evaluated?: number, moves?: number, noAction?: number, backwardMoves?: number }
     stats?: EssayStats
     export?: { name?: string }
@@ -141,6 +146,13 @@ const jobButtons = [
     icon: 'i-lucide-flag',
     color: 'neutral' as const,
     confirmText: 'This will refresh data from Submittable, update essay status labels, and move every submission currently in the essay stage to its lowest required incomplete stage.'
+  },
+  {
+    type: 'essay_unassign_reviewers',
+    label: 'Clear Assignments',
+    icon: 'i-lucide-user-minus',
+    color: 'neutral' as const,
+    confirmText: 'This will refresh essay reviews from Submittable and unassign every reviewer from submissions where their essay review is already complete. Reviewers keep assignments on submissions they have not finished.'
   }
 ]
 
@@ -488,8 +500,27 @@ const overallSorting = ref([{ id: 'completed', desc: true }])
       </div>
     </template>
 
+    <div
+      v-if="!stats && lastJob?.type === 'essay_unassign_reviewers' && lastJob.result"
+      class="rounded-lg border p-4 mb-6 text-sm"
+    >
+      <h2 class="text-lg font-semibold mb-2">
+        Clear assignments{{ lastJob.result.dryRun ? ' (dry run)' : '' }}
+      </h2>
+      <p class="text-muted">
+        {{ lastJob.result.unassigned ?? 0 }} assignments {{ lastJob.result.dryRun ? 'would be' : '' }} cleared —
+        {{ lastJob.result.reviewers ?? 0 }} reviewers across {{ lastJob.result.submissions ?? 0 }} submissions<span v-if="lastJob.result.skippedReviewers">, {{ lastJob.result.skippedReviewers }} reviews skipped (reviewer not resolvable)</span>.
+      </p>
+      <p
+        v-if="lastJob.result.failures?.length"
+        class="text-error mt-1"
+      >
+        {{ lastJob.result.failures.length }} failures — see job details on the Jobs page.
+      </p>
+    </div>
+
     <p
-      v-else-if="state && !activeJob"
+      v-else-if="state && !activeJob && !stats && lastJob?.type !== 'essay_unassign_reviewers'"
       class="text-muted"
     >
       No scoring stats yet — run Update Scoring or Finish Scoring to generate them.
