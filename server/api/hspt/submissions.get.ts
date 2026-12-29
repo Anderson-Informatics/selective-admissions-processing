@@ -19,7 +19,9 @@ export default defineEventHandler(async (event) => {
     applicationId,
     q,
     page,
-    limit
+    limit,
+    sort,
+    order
   } = getQuery(event) as {
     cycleId?: string
     linked?: string
@@ -28,6 +30,8 @@ export default defineEventHandler(async (event) => {
     q?: string
     page?: string
     limit?: string
+    sort?: string
+    order?: string
   }
 
   if (!cycleId) {
@@ -78,10 +82,22 @@ export default defineEventHandler(async (event) => {
   const pageNumber = Math.max(1, Number(page) || 1)
   const pageSize = Math.min(100, Math.max(1, Number(limit) || 25))
 
+  const sortFields: Record<string, string> = {
+    submissionIdInt: 'submissionIdInt',
+    fullName: 'mappedFields.FullName',
+    dob: 'mappedFields.DOB',
+    studentNumber: 'mappedFields.StudentNumber',
+    dpscd: 'mappedFields.DPSCD'
+  }
+  const sortField = (sort && Object.hasOwn(sortFields, sort) ? sortFields[sort] : undefined) || 'mappedFields.FullName'
+  const sortSpec: Record<string, 1 | -1> = { [sortField]: order === 'desc' ? -1 : 1 }
+  if (sortField !== 'mappedFields.FullName') sortSpec['mappedFields.FullName'] = 1
+  sortSpec._id = 1
+
   const [submissions, total] = await Promise.all([
     SubmissionModel.find(filter)
       .select('submissionId submissionIdInt applicationId status mappedFields.FullName mappedFields.FirstName mappedFields.LastName mappedFields.DOB mappedFields.DPSCD mappedFields.StudentNumber hsptResultId hsptMatchType')
-      .sort({ 'mappedFields.FullName': 1 })
+      .sort(sortSpec)
       .skip((pageNumber - 1) * pageSize)
       .limit(pageSize)
       .lean(),

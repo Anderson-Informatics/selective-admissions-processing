@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { h, resolveComponent } from 'vue'
 import type { SelectItem, TableColumn } from '@nuxt/ui'
 
 interface Cycle {
@@ -67,6 +68,7 @@ const applicationFilter = ref('all')
 const search = ref('')
 const page = ref(1)
 const limit = 25
+const sorting = ref<{ id: string, desc: boolean }[]>([{ id: 'fullName', desc: false }])
 
 const linkedItems: SelectItem[] = [
   { label: 'All', value: 'all' },
@@ -102,11 +104,16 @@ const { data, status, refresh } = useAsyncData<{
     if (applicationFilter.value !== 'all') params.set('applicationId', applicationFilter.value)
     const q = search.value.trim()
     if (q) params.set('q', q)
+    const sort = sorting.value[0]
+    if (sort) {
+      params.set('sort', sort.id)
+      params.set('order', sort.desc ? 'desc' : 'asc')
+    }
     return requestFetch(`/api/hspt/submissions?${params.toString()}`)
   },
   {
     default: () => ({ submissions: [], total: 0, applications: [], page: 1, limit }),
-    watch: [selectedCycleId, linkedFilter, dpscdFilter, applicationFilter, search, page]
+    watch: [selectedCycleId, linkedFilter, dpscdFilter, applicationFilter, search, page, sorting]
   }
 )
 
@@ -115,20 +122,37 @@ const applicationItems = computed<SelectItem[]>(() => [
   ...(data.value?.applications || []).map(a => ({ label: a.name, value: a._id }))
 ])
 
-watch([selectedCycleId, linkedFilter, dpscdFilter, applicationFilter, search], () => {
+watch([selectedCycleId, linkedFilter, dpscdFilter, applicationFilter, search, sorting], () => {
   page.value = 1
-})
+}, { deep: true })
 
 const totalPages = computed(() => Math.ceil((data.value?.total || 0) / limit))
 
+const UButton = resolveComponent('UButton')
+
+function sortableColumn(id: string, label: string): TableColumn<SubmissionRow> {
+  return {
+    id,
+    accessorKey: id,
+    header: ({ column }) => h(UButton, {
+      color: 'neutral',
+      variant: 'ghost',
+      label,
+      icon: column.getIsSorted() ? (column.getIsSorted() === 'asc' ? 'i-lucide-arrow-up-narrow-wide' : 'i-lucide-arrow-down-wide-narrow') : 'i-lucide-arrow-up-down',
+      class: '-mx-2.5',
+      onClick: () => column.toggleSorting(column.getIsSorted() === 'asc')
+    })
+  }
+}
+
 const columns: TableColumn<SubmissionRow>[] = [
-  { id: 'submissionIdInt', accessorKey: 'submissionIdInt', header: 'Sub ID' },
-  { id: 'fullName', accessorKey: 'fullName', header: 'Name' },
-  { id: 'dob', accessorKey: 'dob', header: 'DOB' },
-  { id: 'studentNumber', accessorKey: 'studentNumber', header: 'Student #' },
-  { id: 'dpscd', accessorKey: 'dpscd', header: 'DPSCD' },
-  { id: 'applicationName', accessorKey: 'applicationName', header: 'Application' },
-  { id: 'exam', header: 'Exam Result' },
+  sortableColumn('submissionIdInt', 'Sub ID'),
+  sortableColumn('fullName', 'Name'),
+  sortableColumn('dob', 'DOB'),
+  sortableColumn('studentNumber', 'Student #'),
+  sortableColumn('dpscd', 'DPSCD'),
+  { id: 'applicationName', accessorKey: 'applicationName', header: 'Application', enableSorting: false },
+  { id: 'exam', header: 'Exam Result', enableSorting: false },
   { id: 'actions', header: 'Actions', enableSorting: false }
 ]
 
@@ -299,6 +323,8 @@ onBeforeUnmount(() => {
 
     <HorizontalScroll>
       <UTable
+        v-model:sorting="sorting"
+        :sorting-options="{ manualSorting: true }"
         :data="data?.submissions || []"
         :columns="columns"
         :get-row-id="row => row.submissionId"

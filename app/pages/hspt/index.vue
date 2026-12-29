@@ -65,8 +65,9 @@ const selectedStatus = ref('all')
 const search = ref('')
 const page = ref(1)
 const limit = 25
-const scoreSort = ref<'' | 'asc' | 'desc'>('')
+const sorting = ref<{ id: string, desc: boolean }[]>([{ id: 'lastName', desc: false }])
 const matchTypeFilter = ref('')
+const batchFilter = ref('')
 const rowSelection = ref<Record<string, boolean>>({})
 const bulkLoading = ref(false)
 
@@ -78,11 +79,11 @@ const statusItems: SelectItem[] = [
   { label: 'Rejected', value: 'rejected' }
 ]
 
-watch([selectedCycleId, selectedStatus, search, scoreSort, matchTypeFilter], () => {
+watch([selectedCycleId, selectedStatus, search, sorting, matchTypeFilter, batchFilter], () => {
   page.value = 1
   rowSelection.value = {}
   refresh()
-})
+}, { deep: true })
 
 watch(page, () => {
   rowSelection.value = {}
@@ -93,13 +94,14 @@ const { data, status, refresh } = useAsyncData<{
   results: HSPTResult[]
   total: number
   matchTypes: string[]
+  batches: string[]
   page: number
   limit: number
 }>(
   'hspt-results',
   () => {
     if (!selectedCycleId.value) {
-      return Promise.resolve({ results: [], total: 0, matchTypes: [], page: 1, limit })
+      return Promise.resolve({ results: [], total: 0, matchTypes: [], batches: [], page: 1, limit })
     }
     const params = new URLSearchParams()
     params.set('cycleId', selectedCycleId.value)
@@ -112,16 +114,18 @@ const { data, status, refresh } = useAsyncData<{
     }
     const q = search.value.trim()
     if (q) params.set('q', q)
-    if (scoreSort.value) {
-      params.set('sort', 'matchScore')
-      params.set('order', scoreSort.value)
+    const sort = sorting.value[0]
+    if (sort) {
+      params.set('sort', sort.id)
+      params.set('order', sort.desc ? 'desc' : 'asc')
     }
     if (matchTypeFilter.value) params.set('matchType', matchTypeFilter.value)
+    if (batchFilter.value) params.set('batch', batchFilter.value)
     return requestFetch(`/api/hspt?${params.toString()}`)
   },
   {
-    default: () => ({ results: [], total: 0, matchTypes: [], page: 1, limit }),
-    watch: [selectedCycleId, selectedStatus, search, page, scoreSort, matchTypeFilter]
+    default: () => ({ results: [], total: 0, matchTypes: [], batches: [], page: 1, limit }),
+    watch: [selectedCycleId, selectedStatus, search, page, sorting, matchTypeFilter, batchFilter]
   }
 )
 
@@ -446,8 +450,19 @@ const UCheckbox = resolveComponent('UCheckbox')
 const UButton = resolveComponent('UButton')
 const UDropdownMenu = resolveComponent('UDropdownMenu')
 
-function cycleScoreSort() {
-  scoreSort.value = scoreSort.value === 'desc' ? 'asc' : scoreSort.value === 'asc' ? '' : 'desc'
+function sortableColumn(id: string, label: string, accessorFn?: (row: HSPTResult) => string): TableColumn<HSPTResult> {
+  return {
+    id,
+    ...(accessorFn ? { accessorFn } : { accessorKey: id }),
+    header: ({ column }) => h(UButton, {
+      color: 'neutral',
+      variant: 'ghost',
+      label,
+      icon: column.getIsSorted() ? (column.getIsSorted() === 'asc' ? 'i-lucide-arrow-up-narrow-wide' : 'i-lucide-arrow-down-wide-narrow') : 'i-lucide-arrow-up-down',
+      class: '-mx-2.5',
+      onClick: () => column.toggleSorting(column.getIsSorted() === 'asc')
+    })
+  }
 }
 
 const matchTypeItems = computed<DropdownMenuItem[]>(() => [
@@ -464,6 +479,21 @@ const matchTypeItems = computed<DropdownMenuItem[]>(() => [
     onUpdateChecked: () => { matchTypeFilter.value = t }
   }))
 ])
+const batchItems = computed<DropdownMenuItem[]>(() => [
+  {
+    label: 'All batches',
+    type: 'checkbox',
+    checked: !batchFilter.value,
+    onUpdateChecked: () => { batchFilter.value = '' }
+  },
+  ...(data.value?.batches || []).map(b => ({
+    label: b,
+    type: 'checkbox' as const,
+    checked: batchFilter.value === b,
+    onUpdateChecked: () => { batchFilter.value = b }
+  }))
+])
+
 const selectedCount = computed(() => Object.values(rowSelection.value).filter(Boolean).length)
 
 const selectColumn: TableColumn<HSPTResult> = {
@@ -483,23 +513,45 @@ const selectColumn: TableColumn<HSPTResult> = {
 }
 
 const resultColumns: TableColumn<HSPTResult>[] = [
-  { id: 'resultId', accessorKey: 'resultId', header: 'Result ID' },
-  { id: 'lastName', accessorKey: 'lastName', header: 'Last' },
-  { id: 'firstName', accessorKey: 'firstName', header: 'First' },
-  { id: 'birth', accessorKey: 'birth', header: 'Birth' },
-  { id: 'optCd', accessorKey: 'optCd', header: 'OptCd' },
-  { id: 'batch', accessorKey: 'batch', header: 'Batch' },
-  { id: 'overall', accessorFn: row => row.overall.toFixed(2), header: 'Overall' },
+  sortableColumn('resultId', 'Result ID'),
+  sortableColumn('lastName', 'Last'),
+  sortableColumn('firstName', 'First'),
+  sortableColumn('birth', 'Birth'),
+  sortableColumn('optCd', 'OptCd'),
   {
-    id: 'match',
-    header: () => h('div', { class: 'flex items-center -mx-2.5' }, [
+    id: 'batch',
+    accessorKey: 'batch',
+    header: ({ column }) => h('div', { class: 'flex items-center -mx-2.5' }, [
+      h(UButton, {
+        'color': 'neutral',
+        'variant': 'ghost',
+        'label': 'Batch',
+        'icon': column.getIsSorted() ? (column.getIsSorted() === 'asc' ? 'i-lucide-arrow-up-narrow-wide' : 'i-lucide-arrow-down-wide-narrow') : 'i-lucide-arrow-up-down',
+        'aria-label': 'Sort by batch',
+        'onClick': () => column.toggleSorting(column.getIsSorted() === 'asc')
+      }),
+      h(UDropdownMenu, { items: batchItems.value }, {
+        default: () => h(UButton, {
+          'color': batchFilter.value ? 'primary' : 'neutral',
+          'variant': 'ghost',
+          'icon': 'i-lucide-funnel',
+          'aria-label': 'Filter by batch',
+          'title': batchFilter.value || 'Filter by batch'
+        })
+      })
+    ])
+  },
+  sortableColumn('overall', 'Overall', row => row.overall.toFixed(2)),
+  {
+    id: 'matchScore',
+    header: ({ column }) => h('div', { class: 'flex items-center -mx-2.5' }, [
       h(UButton, {
         'color': 'neutral',
         'variant': 'ghost',
         'label': 'Match',
-        'icon': scoreSort.value === 'desc' ? 'i-lucide-arrow-down-wide-narrow' : scoreSort.value === 'asc' ? 'i-lucide-arrow-up-narrow-wide' : 'i-lucide-arrow-up-down',
+        'icon': column.getIsSorted() ? (column.getIsSorted() === 'asc' ? 'i-lucide-arrow-up-narrow-wide' : 'i-lucide-arrow-down-wide-narrow') : 'i-lucide-arrow-up-down',
         'aria-label': 'Sort by match score',
-        'onClick': cycleScoreSort
+        'onClick': () => column.toggleSorting(column.getIsSorted() === 'asc')
       }),
       h(UDropdownMenu, { items: matchTypeItems.value }, {
         default: () => h(UButton, {
@@ -510,10 +562,9 @@ const resultColumns: TableColumn<HSPTResult>[] = [
           'title': matchTypeFilter.value || 'Filter by match type'
         })
       })
-    ]),
-    enableSorting: false
+    ])
   },
-  { id: 'status', accessorKey: 'status', header: 'Status' },
+  sortableColumn('status', 'Status'),
   { id: 'actions', header: 'Actions', enableSorting: false }
 ]
 
@@ -614,6 +665,8 @@ const columns = computed<TableColumn<HSPTResult>[]>(() => selectedStatus.value =
     <HorizontalScroll>
       <UTable
         v-model:row-selection="rowSelection"
+        v-model:sorting="sorting"
+        :sorting-options="{ manualSorting: true }"
         :data="data?.results || []"
         :columns="columns"
         :get-row-id="row => row._id"
@@ -621,7 +674,7 @@ const columns = computed<TableColumn<HSPTResult>[]>(() => selectedStatus.value =
         empty="No HSPT results. Upload a CSV to get started."
         class="border rounded-lg mb-4"
       >
-        <template #match-cell="{ row }">
+        <template #matchScore-cell="{ row }">
           <UPopover
             v-if="row.original.linkedSubmissionId"
             mode="hover"

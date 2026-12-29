@@ -14,7 +14,8 @@ export default defineEventHandler(async (event) => {
     limit,
     sort,
     order,
-    matchType
+    matchType,
+    batch
   } = getQuery(event) as {
     cycleId?: string
     status?: string
@@ -25,6 +26,7 @@ export default defineEventHandler(async (event) => {
     sort?: string
     order?: string
     matchType?: string
+    batch?: string
   }
 
   if (!cycleId) {
@@ -51,22 +53,41 @@ export default defineEventHandler(async (event) => {
   if (matchType?.trim()) {
     filter.matchType = matchType.trim()
   }
+  if (batch?.trim()) {
+    filter.batch = batch.trim()
+  }
 
   const pageNumber = Math.max(1, Number(page) || 1)
   const pageSize = Math.min(100, Math.max(1, Number(limit) || 25))
 
-  const sortSpec: Record<string, 1 | -1> = sort === 'matchScore'
-    ? { matchScore: order === 'asc' ? 1 : -1, lastName: 1, firstName: 1 }
-    : { lastName: 1, firstName: 1 }
+  const sortFields = new Set(['resultId', 'lastName', 'firstName', 'birth', 'optCd', 'batch', 'overall', 'matchScore', 'status'])
+  const field = sort && sortFields.has(sort) ? sort : 'lastName'
+  const direction = order === 'desc' ? -1 : 1
+  const sortSpec: Record<string, 1 | -1> = { [field]: direction }
+  if (field !== 'lastName') sortSpec.lastName = 1
+  if (field !== 'firstName') sortSpec.firstName = 1
+  sortSpec._id = 1
 
-  const [results, total, matchTypes] = await Promise.all([
-    HSPTResultModel.find(filter)
-      .sort(sortSpec)
-      .skip((pageNumber - 1) * pageSize)
-      .limit(pageSize)
-      .lean(),
+  const resultQuery = field === 'matchScore'
+    ? HSPTResultModel.aggregate([
+        { $match: filter },
+        { $set: { _noScore: { $eq: [{ $ifNull: ['$matchScore', null] }, null] } } },
+        { $sort: { _noScore: 1, matchScore: direction, lastName: 1, firstName: 1, _id: 1 } },
+        { $skip: (pageNumber - 1) * pageSize },
+        { $limit: pageSize },
+        { $unset: '_noScore' }
+      ])
+    : HSPTResultModel.find(filter)
+        .sort(sortSpec)
+        .skip((pageNumber - 1) * pageSize)
+        .limit(pageSize)
+        .lean()
+
+  const [results, total, matchTypes, batches] = await Promise.all([
+    resultQuery,
     HSPTResultModel.countDocuments(filter),
-    HSPTResultModel.distinct('matchType', { cycleId, matchType: { $exists: true, $nin: [null, ''] } })
+    HSPTResultModel.distinct('matchType', { cycleId, matchType: { $exists: true, $nin: [null, ''] } }),
+    HSPTResultModel.distinct('batch', { cycleId, batch: { $exists: true, $nin: [null, ''] } })
   ])
 
   const submissionIds = [...new Set(results.map(r => r.linkedSubmissionId).filter((id): id is string => !!id))]
@@ -84,6 +105,7 @@ export default defineEventHandler(async (event) => {
     results: resultsWithSubmissions,
     total,
     matchTypes: matchTypes.filter((t): t is string => typeof t === 'string' && !!t).sort(),
+    batches: batches.filter((b): b is string => typeof b === 'string' && !!b).sort(),
     page: pageNumber,
     limit: pageSize
   }
