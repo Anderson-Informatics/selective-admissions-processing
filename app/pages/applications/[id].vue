@@ -44,7 +44,7 @@ interface ScoringConfig {
 }
 interface Application { _id: string, cycleId: string, name: string, type: string, projectId: string, initialFormId?: string, active: boolean, rounds?: ApplicationRound[], scoring?: Partial<ScoringConfig>, decisionScoring?: DecisionConfig, placementPathway?: string | null, stages: ReviewStage[] }
 interface Template { key: string, name: string, description?: string, draft?: boolean }
-interface References { stages: SelectItem[], fields: SelectItem[], rounds: SelectItem[], labels: SelectItem[], users: SelectItem[], schools?: SelectItem[], groups?: SelectItem[], reviewFields: Array<{ stageId: string, fields: SelectItem[] }> }
+interface References { stages: SelectItem[], fields: SelectItem[], rounds: SelectItem[], labels: SelectItem[], users: SelectItem[], schools?: SelectItem[], groups?: SelectItem[], reviewFields: Array<{ stageId: string, fields: SelectItem[] }>, unusedStages?: Array<{ stageId: string, name: string, type: string, formId?: string, order: number }> }
 
 const route = useRoute()
 const router = useRouter()
@@ -99,6 +99,11 @@ const emptyScoring = (): ScoringConfig => ({
 const decisionScoring = ref<DecisionConfig | null>(null)
 const state = reactive({ name: '', type: 'exam', active: true, rounds: [] as ApplicationRound[], stages: [] as ReviewStage[], scoring: emptyScoring(), placementPathway: null as string | null })
 const selectedStage = computed(() => selectedStageIndex.value == null ? undefined : state.stages[selectedStageIndex.value])
+const availableStages = computed(() => {
+  const known = new Set(state.stages.map(stage => stage.stageId))
+  return (references.value?.unusedStages || []).filter(stage => !known.has(stage.stageId))
+})
+const addingStageId = ref('')
 const copySource = computed(() => state.stages.find(stage => stage.stageId === copySourceId.value))
 const copyTarget = computed(() => state.stages.find(stage => stage.stageId === copyTargetId.value))
 const copySourceItems = computed(() => state.stages.filter(stage => stage.stageId !== copyTargetId.value).map(stage => ({ label: stage.name, value: stage.stageId })))
@@ -173,6 +178,30 @@ watchEffect(() => {
 
 function selectStage(index: number) {
   selectedStageIndex.value = index
+}
+
+async function addStage(unused: { stageId: string, name: string }) {
+  if (!application.value || addingStageId.value) return
+  addingStageId.value = unused.stageId
+  try {
+    const stage = await $fetch<ReviewStage>(`/api/applications/${application.value._id}/stages`, {
+      method: 'POST',
+      body: { stageId: unused.stageId }
+    })
+    state.stages.push({
+      ...stage,
+      role: stage.role || 'work',
+      routing: stage.routing || emptyRouting(),
+      routingDraft: stage.routingDraft || stage.routing || emptyRouting()
+    })
+    selectedStageIndex.value = state.stages.length - 1
+    toast.add({ title: `${stage.name} added — configure its draft, then publish`, color: 'success' })
+  } catch (error: unknown) {
+    const message = (error as { data?: { statusMessage?: string } }).data?.statusMessage || `Failed to add ${unused.name}`
+    toast.add({ title: message, color: 'error' })
+  } finally {
+    addingStageId.value = ''
+  }
 }
 
 function openCopy() {
@@ -1101,6 +1130,42 @@ async function applyTemplate() {
               </template>
             </UTable>
           </HorizontalScroll>
+          <div
+            v-if="availableStages.length"
+            class="rounded-lg border p-4 space-y-3"
+          >
+            <div>
+              <h2 class="font-medium">
+                New or unused stages
+              </h2>
+              <p class="text-sm text-muted">
+                Stages on the Submittable project that are not part of this application's routing configuration yet. Run a metadata sync to refresh this list.
+              </p>
+            </div>
+            <div
+              v-for="unused in availableStages"
+              :key="unused.stageId"
+              class="flex items-center justify-between gap-3 border-t pt-3 first:border-t-0 first:pt-0"
+            >
+              <div class="min-w-0">
+                <div class="text-sm font-medium truncate">
+                  {{ unused.name }}
+                </div>
+                <div class="text-xs text-muted">
+                  {{ unused.type }} · order {{ unused.order }}
+                </div>
+              </div>
+              <UButton
+                label="Add"
+                size="xs"
+                color="neutral"
+                variant="outline"
+                icon="i-lucide-plus"
+                :loading="addingStageId === unused.stageId"
+                @click="addStage(unused)"
+              />
+            </div>
+          </div>
         </section>
 
         <aside>

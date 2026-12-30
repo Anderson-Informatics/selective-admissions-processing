@@ -14,14 +14,29 @@ export default defineEventHandler(async (event) => {
 
   const application = await ApplicationModel.findById(applicationId).lean()
   if (!application) throw createError({ statusCode: 404, statusMessage: 'Application not found' })
-  const [stages, mappings, labels, team, forms, schools] = await Promise.all([
+  const [stages, mappings, labels, team, forms, schools, project] = await Promise.all([
     ReviewStageModel.find({ applicationId }).sort({ order: 1 }).lean(),
     FieldMappingModel.find({ cycleId: application.cycleId }).select('formId fieldId label canonicalName').lean(),
     MetadataModel.find({ type: 'label' }).sort({ name: 1 }).lean(),
     MetadataModel.find({ type: 'team' }).sort({ name: 1 }).lean(),
     MetadataModel.find({ type: 'form' }).lean(),
-    SchoolModel.find({ active: true }).sort({ name: 1 }).lean()
+    SchoolModel.find({ active: true }).sort({ name: 1 }).lean(),
+    MetadataModel.findOne({ type: 'project', externalId: application.projectId }).lean()
   ])
+
+  const localStageIds = new Set(stages.map(stage => stage.stageId))
+  const remoteStages = Array.isArray((project?.data as { reviewStages?: unknown[] } | undefined)?.reviewStages)
+    ? (project!.data as { reviewStages: Array<{ reviewStageId?: string, stageName?: string, type?: string, formId?: string, stageOrder?: number }> }).reviewStages
+    : []
+  const unusedStages = remoteStages
+    .map((stage, index) => ({
+      stageId: stage.reviewStageId,
+      name: stage.stageName || '',
+      type: stage.type || 'custom_review',
+      formId: stage.formId,
+      order: typeof stage.stageOrder === 'number' ? stage.stageOrder : index
+    }))
+    .filter((stage): stage is typeof stage & { stageId: string } => typeof stage.stageId === 'string' && !localStageIds.has(stage.stageId))
 
   const formIds = new Set(stages.map(stage => stage.formId).filter(Boolean))
   if (application.initialFormId) formIds.add(application.initialFormId)
@@ -36,6 +51,7 @@ export default defineEventHandler(async (event) => {
     stages: stages.map(stage => ({ value: stage.stageId, label: stage.name, order: stage.order, role: stage.role })),
     fields: canonicalFields.map(field => ({ value: field, label: field })),
     reviewFields,
+    unusedStages,
     rounds: (application.rounds || []).map(round => ({ value: round.key, label: round.name })),
     labels: labels.map(label => ({ value: label.externalId, label: label.name })),
     users: team.map(member => ({ value: member.externalId, label: member.name })),
