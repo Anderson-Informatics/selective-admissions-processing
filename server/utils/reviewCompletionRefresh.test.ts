@@ -3,6 +3,7 @@ import { ApplicationModel } from '../models/Application'
 import { GpaRecordModel } from '../models/GpaRecord'
 import { ReviewModel } from '../models/Review'
 import { ReviewStageModel } from '../models/ReviewStage'
+import { SchoolModel } from '../models/School'
 import { SubmissionModel } from '../models/Submission'
 import { refreshReviewCompletion } from './reviewCompletionRefresh'
 
@@ -10,6 +11,7 @@ vi.mock('../models/Application', () => ({ ApplicationModel: { find: vi.fn() } })
 vi.mock('../models/GpaRecord', () => ({ GpaRecordModel: { find: vi.fn(), bulkWrite: vi.fn(), deleteMany: vi.fn(), countDocuments: vi.fn() } }))
 vi.mock('../models/Review', () => ({ ReviewModel: { find: vi.fn() } }))
 vi.mock('../models/ReviewStage', () => ({ ReviewStageModel: { find: vi.fn() } }))
+vi.mock('../models/School', () => ({ SchoolModel: { find: vi.fn() } }))
 vi.mock('../models/Metadata', () => ({ MetadataModel: { findOne: vi.fn(() => ({ select: () => ({ lean: async () => undefined }) })) } }))
 vi.mock('../models/Submission', () => ({
   SubmissionModel: { countDocuments: vi.fn(), distinct: vi.fn(), find: vi.fn(), bulkWrite: vi.fn() }
@@ -34,6 +36,9 @@ describe('review completion GPA resolution', () => {
     vi.mocked(SubmissionModel.distinct).mockResolvedValue(['app-1'])
     vi.mocked(SubmissionModel.find).mockReturnValue({
       sort: () => ({ limit: () => ({ lean: async () => [submission] }) })
+    } as never)
+    vi.mocked(SchoolModel.find).mockReturnValue({
+      select: () => ({ lean: async () => [] })
     } as never)
     vi.mocked(ReviewStageModel.find).mockReturnValue({
       lean: async () => [{ applicationId: 'app-1', stageId: 'recording', name: 'GPA Recording', role: 'work' }]

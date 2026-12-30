@@ -35,9 +35,24 @@ interface StageAction {
   removeLabelIds?: string[]
   assignUserIds?: string[]
   unassignUserIds?: string[]
+  assignSchoolIds?: string[]
+  unassignSchoolIds?: string[]
+  assignGroups?: string[]
+  unassignGroups?: string[]
   setFields?: Record<string, unknown>
   openForEditing?: EditingActionConfig
   closeForEditing?: EditingActionConfig
+}
+
+export interface RoutingRepresentative {
+  userId: string
+  schoolIds?: string[]
+  groups?: string[]
+  active?: boolean
+}
+
+export interface ResolveRoutingActionsOptions {
+  representatives?: RoutingRepresentative[]
 }
 
 interface OutcomeRule extends StageAction {
@@ -61,7 +76,8 @@ export function resolveRoutingActions(
   stages: RoutingStage[],
   context: RoutingContext,
   decision: RoutingDecision,
-  reviewCompletion: Array<{ stageId: string, status: string }>
+  reviewCompletion: Array<{ stageId: string, status: string }>,
+  options: ResolveRoutingActionsOptions = {}
 ): ResolvedRoutingActions {
   const diagnostics: RoutingActionDiagnostic[] = []
   const labelsToAdd = new Set<string>()
@@ -71,12 +87,25 @@ export function resolveRoutingActions(
   let openForEditing: EditingActionConfig | undefined
   let closeForEditing: EditingActionConfig | undefined
 
+  // Expand school+group references to active reps affiliated to a selected school
+  // AND in a selected group, at evaluation time so later directory changes apply
+  // on the next routing run. Both selectors must be populated (schema-enforced).
+  const expandReps = (schoolIds: string[] | undefined, groups: string[] | undefined): string[] => {
+    if (!schoolIds?.length || !groups?.length) return []
+    const active = (options.representatives || []).filter(rep => rep.active !== false)
+    return active
+      .filter(rep => schoolIds.some(id => rep.schoolIds?.includes(id)) && groups.some(group => rep.groups?.includes(group)))
+      .map(rep => rep.userId)
+  }
+
   const collect = (actions: StageAction[]) => {
     for (const action of actions) {
       action.addLabelIds?.forEach(id => labelsToAdd.add(id))
       action.removeLabelIds?.forEach(id => labelsToRemove.add(id))
       action.assignUserIds?.forEach(id => assignUserIds.add(id))
       action.unassignUserIds?.forEach(id => unassignUserIds.add(id))
+      expandReps(action.assignSchoolIds, action.assignGroups).forEach(id => assignUserIds.add(id))
+      expandReps(action.unassignSchoolIds, action.unassignGroups).forEach(id => unassignUserIds.add(id))
       if (action.setFields && Object.keys(action.setFields).length) {
         diagnostics.push({
           code: 'set_fields_deferred',
@@ -139,6 +168,7 @@ export function resolveRoutingActions(
     }
   }
   for (const id of labelsToAdd) labelsToRemove.delete(id)
+  for (const id of unassignUserIds) assignUserIds.delete(id)
 
   return {
     move,

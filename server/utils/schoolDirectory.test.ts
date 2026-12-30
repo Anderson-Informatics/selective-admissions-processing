@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { effectiveAuthorities, loadSchoolDirectory, schoolKey, schoolSchema } from './schoolDirectory'
+import { decisionAuthorities, loadSchoolDirectory, representativeSchema, schoolKey, schoolSchema } from './schoolDirectory'
 import { SchoolModel } from '../models/School'
 import { SchoolRepresentativeModel } from '../models/SchoolRepresentative'
-import { SchoolAuthorityModel } from '../models/SchoolAuthority'
 import { MetadataModel } from '../models/Metadata'
 import { decisionConfigSchema, rewriteDecisionStageIds } from './decisionConfig'
 
@@ -13,7 +12,6 @@ describe('school directory team member names', () => {
     const empty = { sort: () => ({ lean: async () => [] }) }
     vi.spyOn(SchoolModel, 'find').mockReturnValue(empty as never)
     vi.spyOn(SchoolRepresentativeModel, 'find').mockReturnValue(empty as never)
-    vi.spyOn(SchoolAuthorityModel, 'find').mockReturnValue(empty as never)
     const select = vi.fn(() => ({ lean: async () => [
       { externalId: 'u1', name: 'Legacy Name', data: { name: { full: ' Jordan Rivera ', first: ' Jordan ', last: ' Rivera ' }, title: ' Principal ', email: ' jordan@example.test ' } },
       { externalId: 'u2', name: 'Legacy Name', data: { name: { full: ' ' }, title: null } },
@@ -30,16 +28,28 @@ describe('school directory team member names', () => {
   })
 })
 
-const authority = (cycleId: string, applicationId: string, userId: string) => ({ cycleId, applicationId, schoolId: 'school', userId, version: 1 })
 describe('school directory configuration', () => {
   it('normalizes names without fuzzy matching', () => {
     expect(schoolKey('  School   A  ')).toBe('school a')
     expect(schoolKey('School-A')).not.toBe(schoolKey('School A'))
     expect(schoolSchema.safeParse({ name: ' ' }).success).toBe(false)
   })
-  it('uses application override with no cross-cycle or cross-application leakage', () => {
-    const result = effectiveAuthorities([authority('cycle', '', 'default'), authority('cycle', 'app', 'override'), authority('other', 'app', 'wrong-cycle'), authority('cycle', 'other', 'wrong-app')], 'cycle', 'app')
-    expect(result.map(item => item.userId)).toEqual(['override'])
+  it('validates representative groups and per-school primary groups', () => {
+    expect(representativeSchema.safeParse({ userId: 'u1', schoolIds: [] }).success).toBe(true)
+    expect(representativeSchema.safeParse({ userId: 'u1', schoolIds: ['s1'], groups: ['decision', 'petition'], schoolPrimaryGroups: { s1: ['decision'] } }).success).toBe(true)
+    expect(representativeSchema.safeParse({ userId: 'u1', schoolIds: [], groups: ['bogus'] }).success).toBe(false)
+    // Primary groups require membership and school affiliation.
+    expect(representativeSchema.safeParse({ userId: 'u1', schoolIds: ['s1'], groups: ['decision'], schoolPrimaryGroups: { s1: ['essay'] } }).success).toBe(false)
+    expect(representativeSchema.safeParse({ userId: 'u1', schoolIds: ['s1'], groups: ['decision'], schoolPrimaryGroups: { s2: ['decision'] } }).success).toBe(false)
+    expect(representativeSchema.safeParse({ userId: 'u1', schoolIds: ['s1'], groups: ['decision'], schoolPrimaryGroups: { s1: ['decision', 'decision'] } }).success).toBe(false)
+  })
+  it('derives per-school decision authorities from decision-primary representatives', () => {
+    const result = decisionAuthorities([
+      { userId: 'u1', schoolIds: ['s1', 's2'], schoolPrimaryGroups: { s1: ['decision'], s2: ['petition'] }, active: true },
+      { userId: 'u2', schoolIds: ['s2'], schoolPrimaryGroups: { s2: ['decision'] }, active: false },
+      { userId: 'u3', schoolIds: ['s3'], groups: ['decision'], active: true }
+    ])
+    expect(result).toEqual([{ schoolId: 's1', userId: 'u1', applicationId: '', version: 0 }])
   })
   it('rejects ambiguous outcome mappings and duplicate preference fields', () => {
     const config = { preferenceFields: ['First'], schoolIds: ['school'], sources: [{ stageId: 'decision', kind: 'field', field: 'Decision', accept: ['Yes'], decline: [' yes '], waitlist: [] }] }

@@ -44,7 +44,7 @@ interface ScoringConfig {
 }
 interface Application { _id: string, cycleId: string, name: string, type: string, projectId: string, initialFormId?: string, active: boolean, rounds?: ApplicationRound[], scoring?: Partial<ScoringConfig>, decisionScoring?: DecisionConfig, placementPathway?: string | null, stages: ReviewStage[] }
 interface Template { key: string, name: string, description?: string, draft?: boolean }
-interface References { stages: SelectItem[], fields: SelectItem[], rounds: SelectItem[], labels: SelectItem[], users: SelectItem[], reviewFields: Array<{ stageId: string, fields: SelectItem[] }> }
+interface References { stages: SelectItem[], fields: SelectItem[], rounds: SelectItem[], labels: SelectItem[], users: SelectItem[], schools?: SelectItem[], groups?: SelectItem[], reviewFields: Array<{ stageId: string, fields: SelectItem[] }> }
 
 const route = useRoute()
 const router = useRouter()
@@ -1124,7 +1124,7 @@ async function applyTemplate() {
             <RoutingConfigEditor
               v-if="selectedStage"
               :model-value="selectedStage.routingDraft || emptyRouting()"
-              :references="references || { stages: [], fields: [], rounds: [], labels: [], users: [], reviewFields: [] }"
+              :references="references || { stages: [], fields: [], rounds: [], labels: [], users: [], schools: [], groups: [], reviewFields: [] }"
               @update:model-value="updateDraft"
             />
             <p

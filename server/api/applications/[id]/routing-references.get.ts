@@ -2,7 +2,9 @@ import { ApplicationModel } from '~~/server/models/Application'
 import { FieldMappingModel } from '~~/server/models/FieldMapping'
 import { MetadataModel } from '~~/server/models/Metadata'
 import { ReviewStageModel } from '~~/server/models/ReviewStage'
+import { SchoolModel } from '~~/server/models/School'
 import { buildFormFieldOptions } from '~~/server/utils/mergeFields'
+import { REPRESENTATIVE_GROUPS } from '~~/shared/representativeGroups'
 
 export default defineEventHandler(async (event) => {
   await connectDb()
@@ -12,12 +14,13 @@ export default defineEventHandler(async (event) => {
 
   const application = await ApplicationModel.findById(applicationId).lean()
   if (!application) throw createError({ statusCode: 404, statusMessage: 'Application not found' })
-  const [stages, mappings, labels, team, forms] = await Promise.all([
+  const [stages, mappings, labels, team, forms, schools] = await Promise.all([
     ReviewStageModel.find({ applicationId }).sort({ order: 1 }).lean(),
     FieldMappingModel.find({ cycleId: application.cycleId }).select('formId fieldId label canonicalName').lean(),
     MetadataModel.find({ type: 'label' }).sort({ name: 1 }).lean(),
     MetadataModel.find({ type: 'team' }).sort({ name: 1 }).lean(),
-    MetadataModel.find({ type: 'form' }).lean()
+    MetadataModel.find({ type: 'form' }).lean(),
+    SchoolModel.find({ active: true }).sort({ name: 1 }).lean()
   ])
 
   const formIds = new Set(stages.map(stage => stage.formId).filter(Boolean))
@@ -35,6 +38,8 @@ export default defineEventHandler(async (event) => {
     reviewFields,
     rounds: (application.rounds || []).map(round => ({ value: round.key, label: round.name })),
     labels: labels.map(label => ({ value: label.externalId, label: label.name })),
-    users: team.map(member => ({ value: member.externalId, label: member.name }))
+    users: team.map(member => ({ value: member.externalId, label: member.name })),
+    schools: schools.map(school => ({ value: String(school._id), label: school.name })),
+    groups: REPRESENTATIVE_GROUPS.map(group => ({ value: group.value, label: group.label }))
   }
 })

@@ -10,7 +10,7 @@ import { routingSectionPresence } from './routingSectionPresence'
 
 const props = defineProps<{
   modelValue: any
-  references: { stages: SelectItem[], fields: SelectItem[], rounds: SelectItem[], labels: SelectItem[], users: SelectItem[], reviewFields: Array<{ stageId: string, fields: SelectItem[] }> }
+  references: { stages: SelectItem[], fields: SelectItem[], rounds: SelectItem[], labels: SelectItem[], users: SelectItem[], schools?: SelectItem[], groups?: SelectItem[], reviewFields: Array<{ stageId: string, fields: SelectItem[] }> }
 }>()
 const emit = defineEmits<{ 'update:modelValue': [value: any] }>()
 const config = computed(() => props.modelValue || { enabled: false, statusRules: [], outcomeRules: [], entryActions: [], exitActions: [] })

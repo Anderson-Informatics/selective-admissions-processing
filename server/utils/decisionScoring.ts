@@ -95,7 +95,9 @@ export function resolveSchoolDecisions(input: {
   if (reviews.some(review => !review.reviewerId)) result.diagnostics.push('Some completed decision reviews have no reviewer ID')
   for (const schoolId of input.config.schoolIds) {
     const school = input.schools.find(school => school.id === schoolId)
-    const authority = input.authorities.find(authority => authority.schoolId === schoolId)
+    const schoolAuthorities = input.authorities.filter(authority => authority.schoolId === schoolId)
+    if (schoolAuthorities.length > 1) result.diagnostics.push(`Multiple primary decision reviewers configured for ${school?.name || schoolId}; the first is used`)
+    const authority = schoolAuthorities[0]
     const valid = school?.active && authority && input.representatives.some(rep => rep.active && rep.userId === authority.userId && rep.schoolIds.includes(schoolId))
     const associated = input.representatives.filter(rep => rep.schoolIds.includes(schoolId)).map(rep => rep.userId)
     const schoolReviews = reviews.filter(review => review.reviewerId && (associated.includes(review.reviewerId) || review.reviewerId === authority?.userId))

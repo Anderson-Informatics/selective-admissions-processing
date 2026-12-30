@@ -9,7 +9,7 @@ vi.mock('./routingRun', () => ({ evaluateCycleSubmissions: vi.fn(), loadListOpti
 
 beforeEach(() => {
   vi.restoreAllMocks()
-  vi.mocked(evaluateCycleSubmissions).mockResolvedValue({ submissions: [], applicationNames: new Map(), stageNameById: new Map() })
+  vi.mocked(evaluateCycleSubmissions).mockResolvedValue({ submissions: [], applicationNames: new Map(), stageNameById: new Map(), representatives: [] })
 })
 
 describe('routing refresh coverage', () => {

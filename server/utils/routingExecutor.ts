@@ -172,7 +172,7 @@ export async function executeRoutingRun(options: RoutingExecutionOptions): Promi
     .filter(item => !excluded.has(item.submission.submissionId))
     .map(item => ({
       ...item,
-      actions: resolveRoutingActions(item.stages, item.context, item.decision, item.completion.reviewCompletion)
+      actions: resolveRoutingActions(item.stages, item.context, item.decision, item.completion.reviewCompletion, { representatives: evaluation.representatives })
     }))
 
   result.evaluated = evaluated.length

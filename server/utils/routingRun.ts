@@ -6,6 +6,8 @@ import { MetadataModel } from '../models/Metadata'
 import { ResponseLibraryModel } from '../models/ResponseLibrary'
 import { ReviewModel } from '../models/Review'
 import { ReviewStageModel } from '../models/ReviewStage'
+import { SchoolModel } from '../models/School'
+import { SchoolRepresentativeModel, type SchoolRepresentative } from '../models/SchoolRepresentative'
 import { SubmissionModel, type Submission } from '../models/Submission'
 import { buildListOptionLabels } from './mergeFields'
 import { normalizeRoutingConfig } from './routingConfig'
@@ -14,6 +16,7 @@ import { resolveSubmissionRound } from './cycleRounds'
 import { selectDpscdSnapshot } from './dpscdSnapshots'
 import { computeReviewCompletion, isConflictOfInterestReview, resolveGpa, routeSubmission, type ReviewCompletionResult, type ResolvedGpa, type RoutingContext, type RoutingDecision, type RoutingStage } from './routingEvaluator'
 import { examSeasonYear, examSessionForSubmission, normalizeExamSchedulingConfig } from './examScheduling'
+import { DEFAULT_PREFERENCE_FIELDS, decisionConfigSchema } from './decisionConfig'
 
 export interface RoutingEvaluationOptions {
   cycleId: string
@@ -40,6 +43,7 @@ export interface CycleEvaluation {
   submissions: SubmissionEvaluation[]
   applicationNames: Map<string, string>
   stageNameById: Map<string, string>
+  representatives: SchoolRepresentative[]
 }
 
 export function buildRoutingContext(
@@ -47,9 +51,12 @@ export function buildRoutingContext(
   stages: RoutingStage[],
   reviews: Array<{ stageId: string, stageName?: string, status?: string, score?: number, completedAt?: Date | string, createdAt?: Date | string, mappedData?: Record<string, unknown> }>,
   gpa?: RoutingContext['gpa'],
-  cycleRound?: string
+  cycleRound?: string,
+  extra?: { schools?: RoutingContext['schools'], preferenceFields?: string[] }
 ): RoutingContext {
   const context: RoutingContext = {
+    schools: extra?.schools,
+    preferenceFields: extra?.preferenceFields,
     submission: {
       submissionId: submission.submissionId,
       submissionIdInt: submission.submissionIdInt,
@@ -114,12 +121,19 @@ export async function evaluateCycleSubmissions(options: RoutingEvaluationOptions
   const limit = Math.max(1, Math.min(options.limit || 250, options.maxLimit || 500))
   const submissions = await SubmissionModel.find(filter).sort({ _id: 1 }).limit(limit).lean()
   const applicationIds = [...new Set(submissions.map(submission => String(submission.applicationId)))]
-  const [stages, reviews, gpaRecords, applications] = await Promise.all([
+  const [stages, reviews, gpaRecords, applications, representatives, schools] = await Promise.all([
     ReviewStageModel.find({ cycleId: options.cycleId, applicationId: { $in: applicationIds } }).lean(),
     ReviewModel.find({ cycleId: options.cycleId, submissionId: { $in: submissions.map(submission => submission.submissionId) } }).lean(),
     GpaRecordModel.find({ cycleId: options.cycleId, submissionId: { $in: submissions.map(submission => submission.submissionId) } }).lean(),
-    ApplicationModel.find({ _id: { $in: applicationIds } }).lean()
+    ApplicationModel.find({ _id: { $in: applicationIds } }).lean(),
+    SchoolRepresentativeModel.find().lean(),
+    SchoolModel.find().select('name aliases').lean()
   ])
+  const schoolCatalog = schools.map(school => ({ id: String(school._id), name: school.name, aliases: school.aliases || [] }))
+  const preferenceFieldsByApplication = new Map(applications.map((application) => {
+    const parsed = decisionConfigSchema.safeParse(application.decisionScoring)
+    return [String(application._id), parsed.success ? parsed.data.preferenceFields : DEFAULT_PREFERENCE_FIELDS] as const
+  }))
 
   const stagesByApplication = new Map<string, RoutingStage[]>()
   const stageNameById = new Map<string, string>()
@@ -151,7 +165,8 @@ export async function evaluateCycleSubmissions(options: RoutingEvaluationOptions
       routingStages,
       submissionReviews,
       selectedGpa as RoutingContext['gpa'],
-      round.key
+      round.key,
+      { schools: schoolCatalog, preferenceFields: preferenceFieldsByApplication.get(String(submission.applicationId)) }
     )
     const completion = computeReviewCompletion(routingStages, context)
     const decision = routeSubmission(routingStages, context)
@@ -168,5 +183,5 @@ export async function evaluateCycleSubmissions(options: RoutingEvaluationOptions
     })
   }
 
-  return { submissions: evaluations, applicationNames, stageNameById }
+  return { submissions: evaluations, applicationNames, stageNameById, representatives }
 }

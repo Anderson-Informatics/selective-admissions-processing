@@ -14,6 +14,10 @@ export default defineNitroPlugin(async () => {
     await migrateDpscdSchoolFields().catch((error: unknown) => {
       console.error('DPSCD school field migration failed:', error instanceof Error ? error.message : String(error))
     })
+    const { migrateSchoolAuthoritiesToRepresentatives } = await import('../utils/migrateSchoolAuthorities')
+    await migrateSchoolAuthoritiesToRepresentatives().catch((error: unknown) => {
+      console.error('School authority migration failed:', error instanceof Error ? error.message : String(error))
+    })
   } catch (error: unknown) {
     console.error('Failed to connect to MongoDB:', error instanceof Error ? error.message : String(error))
   }

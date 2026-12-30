@@ -17,11 +17,13 @@ const conditionSchema = z.object({
   kind: z.enum([
     'field', 'label', 'reviewField', 'reviewScore', 'reviewCount',
     'reviewSpread', 'hsptLinked', 'gpaRecord', 'gpaStatus',
-    'mappedInitialForm', 'pipelinePrerequisitesComplete', 'cycleRound'
+    'mappedInitialForm', 'pipelinePrerequisitesComplete', 'cycleRound',
+    'schoolSelected'
   ]),
   name: z.string().optional(),
   field: z.string().optional(),
   stageId: z.string().optional(),
+  schoolId: z.string().optional(),
   stageIds: z.array(z.string()).optional(),
   scope: z.enum(['latestCompleted', 'latestSubmitted', 'latest', 'any', 'all']).optional(),
   op: z.enum(['eq', 'ne', 'in', 'nin', 'gte', 'gt', 'lte', 'lt', 'isNull', 'notNull', 'hasLabel', 'lacksLabel']).optional(),
@@ -51,8 +53,12 @@ export const routingRuleSchema = z.object({
   addLabelIds: z.array(z.string()).optional(),
   removeLabelIds: z.array(z.string()).optional(),
   assignUserIds: z.array(z.string()).optional(),
-  unassignUserIds: z.array(z.string()).optional()
-}).strict()
+  unassignUserIds: z.array(z.string()).optional(),
+  assignSchoolIds: z.array(z.string()).optional(),
+  unassignSchoolIds: z.array(z.string()).optional(),
+  assignGroups: z.array(z.string()).optional(),
+  unassignGroups: z.array(z.string()).optional()
+}).strict().superRefine(requireSchoolGroupPairs)
 
 export const actionSchema = z.object({
   when: conditionGroupSchema.optional(),
@@ -60,6 +66,10 @@ export const actionSchema = z.object({
   removeLabelIds: z.array(z.string()).optional(),
   assignUserIds: z.array(z.string()).optional(),
   unassignUserIds: z.array(z.string()).optional(),
+  assignSchoolIds: z.array(z.string()).optional(),
+  unassignSchoolIds: z.array(z.string()).optional(),
+  assignGroups: z.array(z.string()).optional(),
+  unassignGroups: z.array(z.string()).optional(),
   setFields: z.record(z.unknown()).optional(),
   openForEditing: z.object({
     templateId: z.string().optional(),
@@ -74,7 +84,17 @@ export const actionSchema = z.object({
     subjectTemplate: z.string().optional(),
     messageTemplate: z.string().optional()
   }).optional()
-}).strict()
+}).strict().superRefine(requireSchoolGroupPairs)
+
+/** School and group assignment selectors must be configured together — a school-group assignment targets reps affiliated to a selected school AND in a selected group. */
+function requireSchoolGroupPairs(action: { assignSchoolIds?: string[], assignGroups?: string[], unassignSchoolIds?: string[], unassignGroups?: string[] }, ctx: z.RefinementCtx) {
+  if (Boolean(action.assignSchoolIds?.length) !== Boolean(action.assignGroups?.length)) {
+    ctx.addIssue({ code: 'custom', message: 'School group assignment requires both schools and groups' })
+  }
+  if (Boolean(action.unassignSchoolIds?.length) !== Boolean(action.unassignGroups?.length)) {
+    ctx.addIssue({ code: 'custom', message: 'School group unassignment requires both schools and groups' })
+  }
+}
 
 export const entryActionSchema = actionSchema
 export const exitActionSchema = actionSchema

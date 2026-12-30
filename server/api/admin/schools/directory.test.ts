@@ -2,29 +2,25 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 const models = vi.hoisted(() => ({
   school: { findOne: vi.fn(), findById: vi.fn(), create: vi.fn(), exists: vi.fn(), countDocuments: vi.fn() },
-  representative: { findOne: vi.fn(), exists: vi.fn(), findOneAndUpdate: vi.fn() },
-  authority: { findOne: vi.fn(), findOneAndUpdate: vi.fn() },
+  representative: { findOne: vi.fn(), find: vi.fn(), exists: vi.fn(), findOneAndUpdate: vi.fn(), updateOne: vi.fn() },
   metadata: { exists: vi.fn() }, application: { exists: vi.fn() }, cycle: { exists: vi.fn() }, audit: { create: vi.fn() }
 }))
 vi.mock('../../../models/School', () => ({ SchoolModel: models.school }))
 vi.mock('../../../models/SchoolRepresentative', () => ({ SchoolRepresentativeModel: models.representative }))
-vi.mock('../../../models/SchoolAuthority', () => ({ SchoolAuthorityModel: models.authority }))
+vi.mock('../../../models/SchoolAuthority', () => ({ SchoolAuthorityModel: { collection: { find: vi.fn() } } }))
 vi.mock('../../../models/Metadata', () => ({ MetadataModel: models.metadata }))
 vi.mock('../../../models/Application', () => ({ ApplicationModel: models.application }))
 vi.mock('../../../models/Cycle', () => ({ CycleModel: models.cycle }))
 vi.mock('../../../models/AuditLog', () => ({ AuditLogModel: models.audit }))
 
 type Handler = (event: unknown) => Promise<unknown>
-let school: Handler, representative: Handler, authority: Handler, list: Handler
+let school: Handler, representative: Handler, list: Handler
 const schoolId = '507f1f77bcf86cd799439011'
-const cycleId = '507f1f77bcf86cd799439012'
-const applicationId = '507f1f77bcf86cd799439013'
 const lean = (value: unknown) => ({ lean: async () => value })
 beforeAll(async () => {
   vi.stubGlobal('defineEventHandler', (handler: Handler) => handler)
   school = (await import('./index.post')).default as Handler
   representative = (await import('../school-representatives/index.post')).default as Handler
-  authority = (await import('../school-representatives/authority.post')).default as Handler
   list = (await import('./index.get')).default as Handler
 })
 beforeEach(() => {
@@ -36,11 +32,11 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
-it.each(['school', 'representative', 'authority', 'list'])('requires site_admin for %s', async (name) => {
+it.each(['school', 'representative', 'list'])('requires site_admin for %s', async (name) => {
   vi.stubGlobal('requireRole', vi.fn(async () => {
     throw Object.assign(new Error(), { statusCode: 403 })
   }))
-  await expect(({ school, representative, authority, list }[name]!)({})).rejects.toMatchObject({ statusCode: 403 })
+  await expect(({ school, representative, list }[name]!)({})).rejects.toMatchObject({ statusCode: 403 })
   expect(requireRole).toHaveBeenCalledWith({}, 'site_admin')
 })
 
@@ -74,30 +70,18 @@ describe('directory mutations', () => {
     expect(models.metadata.exists).not.toHaveBeenCalled()
     expect(models.audit.create).toHaveBeenCalledWith(expect.objectContaining({ action: 'school_representative_updated' }))
   })
-  it('rejects authority for an application outside the cycle', async () => {
-    vi.mocked(readBody).mockResolvedValue({ cycleId, applicationId, schoolId, userId: 'primary' })
-    models.school.exists.mockResolvedValue({})
-    models.cycle.exists.mockResolvedValue({})
-    models.application.exists.mockResolvedValue(null)
-    await expect(authority({})).rejects.toMatchObject({ statusCode: 400 })
-    expect(models.authority.findOneAndUpdate).not.toHaveBeenCalled()
+  it('rejects primary groups for unaffiliated schools or non-member groups', async () => {
+    vi.mocked(readBody).mockResolvedValue({ userId: 'user', schoolIds: [schoolId], groups: ['decision'], schoolPrimaryGroups: { '507f1f77bcf86cd799439014': ['decision'] } })
+    models.representative.findOne.mockReturnValue(lean({ userId: 'user' }))
+    await expect(representative({})).rejects.toMatchObject({ statusCode: 400 })
   })
-  it('requires an active affiliated primary reviewer', async () => {
-    vi.mocked(readBody).mockResolvedValue({ cycleId, schoolId, userId: 'primary' })
-    models.school.exists.mockResolvedValue({})
-    models.cycle.exists.mockResolvedValue({})
-    models.representative.exists.mockResolvedValue(null)
-    await expect(authority({})).rejects.toMatchObject({ statusCode: 400 })
-  })
-  it('versions and audits an explicit authority change', async () => {
-    vi.mocked(readBody).mockResolvedValue({ cycleId, schoolId, userId: 'primary' })
-    models.school.exists.mockResolvedValue({})
-    models.cycle.exists.mockResolvedValue({})
-    models.representative.exists.mockResolvedValue({})
-    models.authority.findOne.mockReturnValue(lean(null))
-    models.authority.findOneAndUpdate.mockResolvedValue({ _id: schoolId, toObject: () => ({ userId: 'primary', version: 1 }) })
-    await authority({})
-    expect(models.authority.findOneAndUpdate).toHaveBeenCalledWith({ cycleId, schoolId, applicationId: '' }, { $set: { userId: 'primary' }, $inc: { version: 1 } }, { upsert: true, new: true })
-    expect(models.audit.create).toHaveBeenCalledWith(expect.objectContaining({ action: 'school_authority_updated', cycleId }))
+  it('transfers a school group primary from another representative', async () => {
+    vi.mocked(readBody).mockResolvedValue({ userId: 'new', schoolIds: [schoolId], groups: ['decision'], schoolPrimaryGroups: { [schoolId]: ['decision'] } })
+    models.representative.findOne.mockReturnValue(lean({ userId: 'new' }))
+    models.school.countDocuments.mockResolvedValue(1)
+    models.representative.findOneAndUpdate.mockResolvedValue({ toObject: () => ({ userId: 'new' }) })
+    models.representative.find.mockReturnValue(lean([{ _id: 'other-id', userId: 'old', schoolPrimaryGroups: { [schoolId]: ['decision', 'petition'] } }]))
+    await representative({})
+    expect(models.representative.updateOne).toHaveBeenCalledWith({ _id: 'other-id' }, { $set: { schoolPrimaryGroups: { [schoolId]: ['petition'] } } })
   })
 })

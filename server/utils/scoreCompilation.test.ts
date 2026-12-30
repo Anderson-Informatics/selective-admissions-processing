@@ -93,6 +93,30 @@ describe('decision compilation', () => {
     output = await compileApplicationScores({ cycleId: 'cycle', applicationId: 'app', application, config: normalizeScoringConfig({ components: [] }) })
     expect(output.records[0]?.record.decisionStatus).toMatchObject({ status: 'awaiting_reviews', schools: [{ assigned: true, completed: false, reviewStatus: 'in_progress' }] })
   })
+  it('counts any affiliated school reviewer toward assignment and completion', async () => {
+    vi.mocked(loadSchoolDirectory).mockResolvedValue({
+      schools: [{ id: 'school', name: 'School', aliases: [], active: true }],
+      representatives: [
+        { userId: 'primary', schoolIds: ['school'], active: true },
+        { userId: 'member', schoolIds: ['school'], active: true },
+        { userId: 'outsider', schoolIds: ['other'], active: true }
+      ],
+      authorities: [],
+      effectiveAuthorities: [{ schoolId: 'school', userId: 'primary', applicationId: '', version: 1 }],
+      members: []
+    } as never)
+    const submission = { submissionId: 'sub', applicationId: 'app', currentStageId: 'decision', mappedFields: { FirstChoiceSchool: 'School' } }
+    const stages = [{ stageId: 'decision', name: 'Decision', order: 1, role: 'work', routing: { enabled: true, statusRules: [], outcomeRules: [] } }]
+
+    mockData({ submissions: [submission], reviews: [{ submissionId: 'sub', applicationId: 'app', stageId: 'decision', entryId: 'e1', reviewerId: 'member', status: 'completed', isAssigned: true, completedAt: new Date('2026-01-01'), mappedData: { Decision: 'Accept' } }], essayStages: stages })
+    const output = await compileApplicationScores({ cycleId: 'cycle', applicationId: 'app', application, config: normalizeScoringConfig({ components: [] }) })
+    expect(output.records[0]?.record.decisionStatus).toMatchObject({ status: 'complete', allAssigned: true, allReviewsCompleted: true, schools: [{ schoolId: 'school', assigned: true, completed: true, primaryUserId: 'primary' }] })
+
+    // A completed review by an unaffiliated reviewer does not count.
+    mockData({ submissions: [submission], reviews: [{ submissionId: 'sub', applicationId: 'app', stageId: 'decision', entryId: 'e2', reviewerId: 'outsider', status: 'completed', completedAt: new Date('2026-01-02'), mappedData: { Decision: 'Accept' } }], essayStages: stages })
+    const ignored = await compileApplicationScores({ cycleId: 'cycle', applicationId: 'app', application, config: normalizeScoringConfig({ components: [] }) })
+    expect(ignored.records[0]?.record.decisionStatus).toMatchObject({ status: 'awaiting_assignment', schools: [{ assigned: false, completed: false }] })
+  })
   it('uses identical decision values for persisted compilation and preview, with no dry-run writes', async () => {
     fixture()
     const preview = await compileApplicationScores({ cycleId: 'cycle', applicationId: 'app', application, config: normalizeScoringConfig({ enabled: true, components: [] }) })

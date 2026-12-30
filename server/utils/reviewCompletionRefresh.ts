@@ -6,10 +6,12 @@ import { resolveSubmissionRound } from './cycleRounds'
 import { selectDpscdSnapshot } from './dpscdSnapshots'
 import { ReviewModel } from '../models/Review'
 import { ReviewStageModel } from '../models/ReviewStage'
+import { SchoolModel } from '../models/School'
 import { SubmissionModel } from '../models/Submission'
 import { normalizeRoutingConfig } from './routingConfig'
 import { computeReviewCompletion, isConflictOfInterestReview, resolveGpa, type RoutingContext, type RoutingReview, type RoutingStage } from './routingEvaluator'
 import { computeGpaScore, deriveGpaBonusEligible, deriveGpaMultiplier } from './gpaScoring'
+import { DEFAULT_PREFERENCE_FIELDS, decisionConfigSchema } from './decisionConfig'
 import { normalizeScoringConfig } from './scoreCompilation'
 import { clearGpaRecordsForSubmissions } from './withdrawnGpa'
 import { isWithdrawnSubmission } from './submissionStatus'
@@ -63,10 +65,13 @@ export function buildReviewCompletionForSubmission(
   stages: Array<Record<string, any>>,
   reviews: Array<Record<string, any>> = [],
   gpa?: Record<string, any>,
-  cycleRound?: string
+  cycleRound?: string,
+  extra?: { schools?: RoutingContext['schools'], preferenceFields?: string[] }
 ) {
   const routingStages = toRoutingStages(stages)
   const context: RoutingContext = {
+    schools: extra?.schools,
+    preferenceFields: extra?.preferenceFields,
     submission: {
       submissionId: submission.submissionId,
       mappedFields: submission.mappedFields || {},
@@ -108,9 +113,15 @@ export async function refreshReviewCompletion(options: RefreshOptions): Promise<
 
   const total = await SubmissionModel.countDocuments(submissionFilter)
   const applicationIds = await SubmissionModel.distinct('applicationId', submissionFilter)
-  const applicationDocs = await ApplicationModel.find({ _id: { $in: applicationIds } }).select('rounds scoring').lean()
+  const applicationDocs = await ApplicationModel.find({ _id: { $in: applicationIds } }).select('rounds scoring decisionScoring').lean()
   const roundsByApplication = new Map(applicationDocs.map(application => [String(application._id), application.rounds || []]))
   const scoringByApplication = new Map(applicationDocs.map(application => [String(application._id), normalizeScoringConfig(application.scoring)]))
+  const preferenceFieldsByApplication = new Map(applicationDocs.map((application) => {
+    const parsed = decisionConfigSchema.safeParse(application.decisionScoring)
+    return [String(application._id), parsed.success ? parsed.data.preferenceFields : DEFAULT_PREFERENCE_FIELDS] as const
+  }))
+  const schoolDocs = await SchoolModel.find().select('name aliases').lean()
+  const schoolCatalog = schoolDocs.map(school => ({ id: String(school._id), name: school.name, aliases: school.aliases || [] }))
   const stageDocs = await ReviewStageModel.find({ cycleId: options.cycleId, applicationId: { $in: applicationIds } }).lean()
   const stagesByApplication = new Map<string, Array<Record<string, any>>>()
   for (const stage of stageDocs) {
@@ -164,7 +175,8 @@ export async function refreshReviewCompletion(options: RefreshOptions): Promise<
         stages,
         submissionReviews,
         gpaRecord as Record<string, any> | undefined,
-        round.key
+        round.key,
+        { schools: schoolCatalog, preferenceFields: preferenceFieldsByApplication.get(String(submission.applicationId)) }
       )
       result.processed += 1
       result.diagnostics += completion.diagnostics.length

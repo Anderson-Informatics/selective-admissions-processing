@@ -3,6 +3,7 @@ export function newCondition(kind: string): Record<string, unknown> {
   if (kind === 'hsptLinked') return { kind, exists: true }
   if (kind === 'gpaRecord') return { kind, source: 'any', exists: true }
   if (kind === 'mappedInitialForm') return { kind, op: 'eq', value: true }
+  if (kind === 'schoolSelected') return { kind, schoolId: '', op: 'eq', value: true }
   if (kind === 'pipelinePrerequisitesComplete') return { kind }
   if (kind === 'reviewScore' || kind === 'reviewCount' || kind === 'reviewSpread') return { kind, stageId: '', op: 'eq', value: 0 }
   if (kind === 'cycleRound' || kind === 'gpaStatus') return { kind, op: 'eq', value: '' }

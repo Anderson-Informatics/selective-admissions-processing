@@ -1,25 +1,15 @@
 <script setup lang="ts">
+import { REPRESENTATIVE_GROUPS, representativeGroupLabel } from '../../../shared/representativeGroups'
+
 interface School { id: string, name: string, aliases: string[], active: boolean }
-interface Representative { userId: string, schoolIds: string[], active: boolean }
+interface Representative { userId: string, schoolIds: string[], groups?: string[], schoolPrimaryGroups?: Record<string, string[]>, active: boolean }
 interface Authority { schoolId: string, userId: string, applicationId: string, version: number }
 interface Member { userId: string, name: string, firstName?: string, lastName?: string, title?: string, email?: string }
 interface Directory { choiceSuggestions: string[], schools: School[], representatives: Representative[], members: Member[], authorities: Authority[], effectiveAuthorities: Authority[] }
-const CYCLE_SCOPE = '__cycle__'
 const toast = useToast()
-const cycleId = ref('')
-const applicationId = ref('')
-const { data: cycles } = await useFetch<{ _id: string, name: string, active: boolean }[]>('/api/cycles')
-watchEffect(() => {
-  if (!cycleId.value) cycleId.value = cycles.value?.find(cycle => cycle.active)?._id || ''
-})
-const { data: applications } = await useFetch<{ _id: string, name: string }[]>('/api/applications', { query: { cycleId } })
-watch(cycleId, () => {
-  applicationId.value = ''
-})
-const { data: directory, refresh } = await useFetch<Directory>('/api/admin/schools', { query: { cycleId, applicationId } })
+const { data: directory, refresh } = await useFetch<Directory>('/api/admin/schools')
 const school = reactive({ id: '', name: '', aliases: '', active: true })
 const associate = reactive({ schoolId: '', userIds: [] as string[] })
-const authority = reactive({ schoolId: '', userId: '' })
 const schoolFilter = ref('')
 const saving = ref(false)
 const suggestedChoice = ref('')
@@ -30,7 +20,8 @@ const members = computed(() => {
   for (const rep of directory.value?.representatives || []) if (!entries.has(rep.userId)) entries.set(rep.userId, { label: `${rep.userId} (metadata missing)`, value: rep.userId })
   return [...entries.values()]
 })
-const authorityBySchool = computed(() => new Map((directory.value?.effectiveAuthorities || []).map(item => [item.schoolId, item.userId])))
+const repById = computed(() => new Map((directory.value?.representatives || []).map(rep => [rep.userId, rep])))
+const primaryGroupsFor = (userId: string, schoolId: string) => repById.value.get(userId)?.schoolPrimaryGroups?.[schoolId] || []
 interface AssociationRow { userId: string, schoolId: string, schoolName: string, member?: Member, active: boolean, isAuthority: boolean }
 const associationRows = computed<AssociationRow[]>(() => (directory.value?.representatives || []).flatMap(rep => rep.schoolIds.map(schoolId => ({
   userId: rep.userId,
@@ -38,7 +29,7 @@ const associationRows = computed<AssociationRow[]>(() => (directory.value?.repre
   schoolName: schools.value.find(item => item.value === schoolId)?.label || schoolId,
   member: memberById.value.get(rep.userId),
   active: rep.active,
-  isAuthority: authorityBySchool.value.get(schoolId) === rep.userId
+  isAuthority: (rep.schoolPrimaryGroups?.[schoolId] || []).includes('decision')
 }))))
 const filteredAssociations = computed(() => schoolFilter.value ? associationRows.value.filter(row => row.schoolId === schoolFilter.value) : associationRows.value)
 const associationColumns = [
@@ -48,13 +39,10 @@ const associationColumns = [
   { accessorKey: 'title', header: 'Title' },
   { accessorKey: 'email', header: 'Email' },
   { accessorKey: 'schoolName', header: 'School' },
+  { id: 'groups', header: 'Group', enableSorting: false },
   { id: 'authority', header: 'Authority', enableSorting: false },
   { id: 'actions', header: '', enableSorting: false }
 ]
-const applicationScope = computed({
-  get: () => applicationId.value || CYCLE_SCOPE,
-  set: value => applicationId.value = value === CYCLE_SCOPE ? '' : value
-})
 async function save(url: string, body: Record<string, unknown>) {
   saving.value = true
   try {
@@ -75,7 +63,7 @@ async function associateMembers() {
     await Promise.all(associate.userIds.map((userId) => {
       const existing = directory.value?.representatives.find(rep => rep.userId === userId)
       const schoolIds = [...new Set([...(existing?.schoolIds || []), associate.schoolId])]
-      return $fetch('/api/admin/school-representatives', { method: 'POST', body: { userId, schoolIds, active: existing?.active ?? true } })
+      return $fetch('/api/admin/school-representatives', { method: 'POST', body: { userId, schoolIds, groups: existing?.groups || [], schoolPrimaryGroups: existing?.schoolPrimaryGroups || {}, active: existing?.active ?? true } })
     }))
     associate.userIds = []
     await refresh()
@@ -85,12 +73,49 @@ async function associateMembers() {
   } finally { saving.value = false }
 }
 async function removeAssociation(row: AssociationRow) {
-  const rep = directory.value?.representatives.find(item => item.userId === row.userId)
+  const rep = repById.value.get(row.userId)
   if (!rep) return
-  await save('/api/admin/school-representatives', { userId: row.userId, schoolIds: rep.schoolIds.filter(id => id !== row.schoolId), active: rep.active })
-  if (row.isAuthority) toast.add({ title: `${row.member?.name || row.userId} remains configured as primary for ${row.schoolName} — update the authority below`, color: 'warning' })
+  const schoolPrimaryGroups = Object.fromEntries(Object.entries(rep.schoolPrimaryGroups || {})
+    .filter(([schoolId]) => schoolId !== row.schoolId))
+  await save('/api/admin/school-representatives', {
+    userId: row.userId,
+    schoolIds: rep.schoolIds.filter(id => id !== row.schoolId),
+    groups: rep.groups || [],
+    schoolPrimaryGroups,
+    active: rep.active
+  })
 }
-const eligibleMembers = computed(() => members.value.filter(member => directory.value?.representatives.some(rep => rep.active && rep.userId === member.value && rep.schoolIds.includes(authority.schoolId))))
+const groupItems = REPRESENTATIVE_GROUPS.map(group => ({ label: group.label as string, value: group.value as string }))
+const primaryGroupItems = (row: AssociationRow) => (repById.value.get(row.userId)?.groups || [])
+  .map(group => ({ label: `Primary - ${representativeGroupLabel(group)}`, value: group }))
+async function setGroups(userId: string, selected: unknown[]) {
+  const rep = repById.value.get(userId)
+  const groups = (selected || []).map(String)
+  const schoolPrimaryGroups = Object.fromEntries(Object.entries(rep?.schoolPrimaryGroups || {})
+    .map(([schoolId, primary]) => [schoolId, (primary || []).filter(group => groups.includes(group))] as [string, string[]])
+    .filter(([, primary]) => primary.length))
+  await updateRepresentative(userId, { groups, schoolPrimaryGroups })
+}
+async function setPrimaryGroups(userId: string, schoolId: string, selected: unknown[]) {
+  const rep = repById.value.get(userId)
+  const selectedGroups = (selected || []).map(String)
+  const schoolPrimaryGroups = Object.fromEntries(Object.entries(rep?.schoolPrimaryGroups || {})
+    .filter(([id]) => id !== schoolId))
+  if (selectedGroups.length) schoolPrimaryGroups[schoolId] = selectedGroups
+  await updateRepresentative(userId, { schoolPrimaryGroups })
+}
+async function updateRepresentative(userId: string, patch: Partial<Representative>) {
+  const rep = repById.value.get(userId)
+  if (!rep) return
+  await save('/api/admin/school-representatives', {
+    userId,
+    schoolIds: rep.schoolIds,
+    groups: rep.groups || [],
+    schoolPrimaryGroups: rep.schoolPrimaryGroups || {},
+    active: rep.active,
+    ...patch
+  })
+}
 </script>
 
 <template>
@@ -163,6 +188,9 @@ const eligibleMembers = computed(() => members.value.filter(member => directory.
         <h3 class="font-medium">
           Shared representative affiliations
         </h3>
+        <p class="text-sm text-muted">
+          The authoritative decision-maker for a school is the representative marked <em>Primary - Decision</em> in that school's row. Each school and group can have at most one primary.
+        </p>
         <div class="flex flex-wrap items-end gap-3">
           <UFormField label="School">
             <USelect
@@ -231,12 +259,29 @@ const eligibleMembers = computed(() => members.value.filter(member => directory.
             <template #email-cell="{ row }">
               {{ row.original.member?.email || '—' }}
             </template>
+            <template #groups-cell="{ row }">
+              <USelectMenu
+                :model-value="directory?.representatives.find(rep => rep.userId === row.original.userId)?.groups || []"
+                :items="groupItems"
+                value-key="value"
+                multiple
+                placeholder="Groups"
+                size="sm"
+                class="min-w-44"
+                @update:model-value="setGroups(row.original.userId, Array.isArray($event) ? $event : [])"
+              />
+            </template>
             <template #authority-cell="{ row }">
-              <UBadge
-                v-if="row.original.isAuthority"
-                label="Primary"
-                color="primary"
-                variant="subtle"
+              <USelectMenu
+                :model-value="primaryGroupsFor(row.original.userId, row.original.schoolId)"
+                :items="primaryGroupItems(row.original)"
+                value-key="value"
+                multiple
+                placeholder="—"
+                size="sm"
+                class="min-w-44"
+                :disabled="!primaryGroupItems(row.original).length"
+                @update:model-value="setPrimaryGroups(row.original.userId, row.original.schoolId, Array.isArray($event) ? $event : [])"
               />
             </template>
             <template #actions-cell="{ row }">
@@ -252,62 +297,6 @@ const eligibleMembers = computed(() => members.value.filter(member => directory.
             </template>
           </UTable>
         </HorizontalScroll>
-      </section>
-      <section class="space-y-3 lg:col-span-2">
-        <h3 class="font-medium">
-          Authoritative school decisions
-        </h3>
-        <p class="text-sm text-muted">
-          Choose a cycle default or an application override. An override never silently falls back if its representative becomes inactive.
-        </p>
-        <div class="grid gap-3 sm:grid-cols-2">
-          <UFormField label="Cycle">
-            <USelect
-              v-model="cycleId"
-              :items="(cycles || []).map(cycle => ({ label: cycle.name, value: cycle._id }))"
-              value-key="value"
-              class="w-full"
-            />
-          </UFormField>
-          <UFormField label="Scope">
-            <USelect
-              v-model="applicationScope"
-              :items="[{ label: 'Cycle default (all applications)', value: CYCLE_SCOPE }, ...(applications || []).map(app => ({ label: app.name, value: app._id }))]"
-              value-key="value"
-              class="w-full"
-            />
-          </UFormField>
-          <UFormField label="School">
-            <USelect
-              v-model="authority.schoolId"
-              :items="schools"
-              value-key="value"
-              class="w-full"
-            />
-          </UFormField>
-          <UFormField label="Primary Submittable user">
-            <USelectMenu
-              v-model="authority.userId"
-              :items="eligibleMembers"
-              value-key="value"
-              class="w-full"
-            />
-          </UFormField>
-        </div>
-        <UButton
-          label="Save primary reviewer"
-          :loading="saving"
-          :disabled="!cycleId || !authority.schoolId || !eligibleMembers.some(member => member.value === authority.userId)"
-          @click="save('/api/admin/school-representatives/authority', { ...authority, cycleId, applicationId })"
-        />
-        <ul class="text-sm space-y-1">
-          <li
-            v-for="item in directory?.authorities"
-            :key="`${item.applicationId}:${item.schoolId}`"
-          >
-            {{ schools.find(school => school.value === item.schoolId)?.label || item.schoolId }} — {{ members.find(member => member.value === item.userId)?.label || item.userId }} ({{ item.applicationId ? 'application override' : 'cycle default' }}, version {{ item.version }})
-          </li>
-        </ul>
       </section>
     </div>
   </UCard>

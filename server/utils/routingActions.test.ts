@@ -106,6 +106,45 @@ describe('resolveRoutingActions', () => {
     expect(actions.diagnostics.some(d => d.code === 'set_fields_deferred')).toBe(true)
   })
 
+  it('expands school+group assignment references to reps matching both', () => {
+    const representatives = [
+      { userId: 'rep-school', schoolIds: ['school-a'], groups: ['decision'], active: true },
+      { userId: 'rep-group', schoolIds: [], groups: ['petition'], active: true },
+      { userId: 'rep-both', schoolIds: ['school-a'], groups: ['petition'], active: true },
+      { userId: 'rep-inactive', schoolIds: ['school-a'], groups: ['petition'], active: false }
+    ]
+    const stages = [
+      stage('new', 0, 'initial', { exitActions: [{ unassignSchoolIds: ['school-a'], unassignGroups: ['petition'] }] }),
+      stage('gpa', 1, 'work', { entryActions: [{ assignSchoolIds: ['school-a'], assignGroups: ['decision'] }] })
+    ]
+    const actions = resolveRoutingActions(stages, context(), moveDecision, [], { representatives })
+    // Only reps affiliated to school-a AND in the group qualify: rep-group has no
+    // school affiliation, rep-inactive is excluded. rep-both is unassigned.
+    expect(actions.assignUserIds).toEqual(['rep-school'])
+    expect(actions.unassignUserIds).toEqual(['rep-both'])
+  })
+
+  it('ignores a school/group selector configured without its pair', () => {
+    const representatives = [
+      { userId: 'rep-school', schoolIds: ['school-a'], groups: ['decision'], active: true }
+    ]
+    const stages = [
+      stage('new', 0, 'initial'),
+      stage('gpa', 1, 'work', { entryActions: [{ assignSchoolIds: ['school-a'] }] })
+    ]
+    const actions = resolveRoutingActions(stages, context(), moveDecision, [], { representatives })
+    expect(actions.assignUserIds).toEqual([])
+  })
+
+  it('resolves nothing for school/group actions without representatives', () => {
+    const stages = [
+      stage('new', 0, 'initial'),
+      stage('gpa', 1, 'work', { entryActions: [{ assignSchoolIds: ['school-a'], assignGroups: ['essay'] }] })
+    ]
+    const actions = resolveRoutingActions(stages, context(), moveDecision, [])
+    expect(actions.assignUserIds).toEqual([])
+  })
+
   it('suppresses configured actions and clears managed status labels for withdrawn submissions', () => {
     const stages = [
       stage('new', 0, 'initial', {

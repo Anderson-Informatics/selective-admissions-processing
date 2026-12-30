@@ -188,7 +188,7 @@ function deriveDecisionWorkflowStatus(input: {
   reviews: Review[]
   config: DecisionConfig | null
   decision: { choices: Array<{ rank: number, schoolId: string | null }> } | undefined
-  directory?: { schools: Array<{ id: string, name: string }>, effectiveAuthorities: Array<{ schoolId: string, userId: string }> }
+  directory?: { schools: Array<{ id: string, name: string }>, representatives: Array<{ userId: string, schoolIds: string[], active: boolean }>, effectiveAuthorities: Array<{ schoolId: string, userId: string }> }
   inputsComplete: boolean
   missingInputs: string[]
 }): DecisionWorkflowStatus {
@@ -199,7 +199,13 @@ function deriveDecisionWorkflowStatus(input: {
     .map((choice) => {
       const schoolId = choice.schoolId!
       const authority = input.directory?.effectiveAuthorities.find(item => item.schoolId === schoolId)
-      const reviews = input.reviews.filter(review => sourceStageIds.has(review.stageId) && review.reviewerId === authority?.userId)
+      // Any active rep affiliated to the school (plus the authority user) counts toward
+      // assignment/completion; the primary only breaks conflicts in resolveSchoolDecisions.
+      const affiliatedIds = new Set([
+        ...(input.directory?.representatives || []).filter(rep => rep.active && rep.schoolIds.includes(schoolId)).map(rep => rep.userId),
+        ...(authority?.userId ? [authority.userId] : [])
+      ])
+      const reviews = input.reviews.filter(review => sourceStageIds.has(review.stageId) && review.reviewerId && affiliatedIds.has(review.reviewerId))
       const completedReviews = reviews.filter(isCompletedReview)
       const latest = [...reviews].sort((a, b) =>
         new Date(b.completedAt || b.createdAt || 0).getTime() - new Date(a.completedAt || a.createdAt || 0).getTime()
@@ -210,7 +216,7 @@ function deriveDecisionWorkflowStatus(input: {
         schoolName: input.directory?.schools.find(school => school.id === schoolId)?.name || schoolId,
         rank: choice.rank,
         primaryUserId: authority?.userId,
-        assigned: Boolean(authority?.userId && (reviews.some(review => review.isAssigned) || completed)),
+        assigned: affiliatedIds.size > 0 && (reviews.some(review => review.isAssigned) || completed),
         completed,
         reviewStatus: latest?.status,
         reviewerId: latest?.reviewerId || authority?.userId,
@@ -386,7 +392,7 @@ export async function compileApplicationScores(input: CompileInputs): Promise<Co
       for (const authority of directory.effectiveAuthorities) if (!directory.members.some(member => member.userId === authority.userId)) decision.diagnostics.push(`Primary reviewer metadata missing: ${authority.userId}`)
       for (const source of decisionConfig.success ? decisionConfig.data.sources : []) if (!routingStages.some(stage => stage.stageId === source.stageId)) decision.diagnostics.push(`Decision stage missing: ${source.stageId}`)
     }
-    const routingContext = decisionMode ? buildRoutingContext(submission, routingStages, submissionReviews, gpaRecord, resolveSubmissionRound(submission, rounds).key) : undefined
+    const routingContext = decisionMode ? buildRoutingContext(submission, routingStages, submissionReviews, gpaRecord, resolveSubmissionRound(submission, rounds).key, { schools: directory?.schools, preferenceFields: decisionConfig.success ? decisionConfig.data.preferenceFields : undefined }) : undefined
     const routingEvaluation = routingContext ? { completion: computeReviewCompletion(routingStages, routingContext).reviewCompletion, recommendation: routeSubmission(routingStages, routingContext) } : undefined
     const decisionStatus = decisionMode
       ? deriveDecisionWorkflowStatus({

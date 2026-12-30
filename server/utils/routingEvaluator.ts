@@ -1,4 +1,5 @@
 import { normalizeConditionGroup } from '../../shared/routingConditions'
+import { DEFAULT_PREFERENCE_FIELDS } from './decisionConfig'
 import type { ConditionGroup, RoutingConfig } from './routingConfig'
 import { isWithdrawnSubmission } from './submissionStatus'
 
@@ -56,6 +57,10 @@ export interface RoutingContext {
   gpaStatus?: string
   cycleRound?: string
   prerequisitesComplete?: boolean
+  /** Shared school catalog used by `schoolSelected` conditions. */
+  schools?: Array<{ id: string, name: string, aliases?: string[] }>
+  /** Mapped-field names holding ranked school choices (first through fifth). */
+  preferenceFields?: string[]
   /** Resolved exam-session merge values (label, arrivalTime, entrance, date, note). */
   examSession?: Record<string, string>
 }
@@ -293,6 +298,17 @@ export function evaluateCondition(condition: unknown, context: RoutingContext): 
     case 'gpaStatus': return compareValue(deriveGpaStatus(context), op, canonicalGpaStatusValue(expected))
     case 'cycleRound': return compareValue(context.cycleRound, op, expected)
     case 'mappedInitialForm': return compareValue(context.submission.isMapped, op || 'eq', expected ?? true)
+    case 'schoolSelected': {
+      const school = (context.schools || []).find(item => item.id === value.schoolId)
+      if (!school) return false
+      const names = new Set([school.name, ...(school.aliases || [])].map(item => item.trim().replace(/\s+/g, ' ').toLowerCase()))
+      const fields = context.preferenceFields?.length ? context.preferenceFields : DEFAULT_PREFERENCE_FIELDS
+      const selected = fields.some((field) => {
+        const raw = context.submission.mappedFields[field]
+        return typeof raw === 'string' && names.has(raw.trim().replace(/\s+/g, ' ').toLowerCase())
+      })
+      return compareValue(selected, op || 'eq', expected ?? true)
+    }
     case 'pipelinePrerequisitesComplete': return context.prerequisitesComplete === true
     default: return false
   }

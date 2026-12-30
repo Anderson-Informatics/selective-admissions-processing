@@ -543,6 +543,31 @@ describe('review completion evaluator', () => {
     expect(routeSubmission([withdrawnStage], withdrawn)).toMatchObject({ action: 'stay', reason: 'already_current' })
   })
 
+  it('evaluates schoolSelected against choice fields, aliases, and missing schools', () => {
+    const schools = [
+      { id: 's1', name: 'Cass Tech', aliases: ['Cass Technical', 'Cass'] },
+      { id: 's2', name: 'Renaissance', aliases: [] }
+    ]
+    const ctx = context({
+      submission: { ...context().submission, mappedFields: { SecondChoiceSchool: '  cass   technical  ' } },
+      schools,
+      preferenceFields: ['FirstChoiceSchool', 'SecondChoiceSchool']
+    })
+    expect(evaluateCondition({ kind: 'schoolSelected', schoolId: 's1' }, ctx)).toBe(true)
+    expect(evaluateCondition({ kind: 'schoolSelected', schoolId: 's1', value: false }, ctx)).toBe(false)
+    expect(evaluateCondition({ kind: 'schoolSelected', schoolId: 's2' }, ctx)).toBe(false)
+    expect(evaluateCondition({ kind: 'schoolSelected', schoolId: 's2', value: false }, ctx)).toBe(true)
+    expect(evaluateCondition({ kind: 'schoolSelected', schoolId: 'missing' }, ctx)).toBe(false)
+    // Falls back to the default preference fields when none are configured.
+    const fallback = context({
+      submission: { ...context().submission, mappedFields: { FifthChoiceSchool: 'Renaissance' } },
+      schools
+    })
+    expect(evaluateCondition({ kind: 'schoolSelected', schoolId: 's2' }, fallback)).toBe(true)
+    // Without a school catalog the condition never matches.
+    expect(evaluateCondition({ kind: 'schoolSelected', schoolId: 's1' }, context())).toBe(false)
+  })
+
   it('does not fail withdrawn evaluation when the Withdrawn Application stage is missing', () => {
     const withdrawn = context({ submission: { ...context().submission, status: 'Withdrawn' } })
     const completion = computeReviewCompletion([stage('essay', 10, 'work')], withdrawn)

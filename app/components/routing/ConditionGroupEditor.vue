@@ -12,6 +12,9 @@ interface References {
   fields: SelectItem[]
   rounds: SelectItem[]
   labels: SelectItem[]
+  users?: SelectItem[]
+  schools?: SelectItem[]
+  groups?: SelectItem[]
   reviewFields: Array<{ stageId: string, fields: SelectItem[] }>
 }
 
@@ -30,6 +33,7 @@ const conditionKinds: SelectItem[] = [
   { label: 'HSPT linked', value: 'hsptLinked' },
   { label: 'GPA record', value: 'gpaRecord' },
   { label: 'Initial form mapped', value: 'mappedInitialForm' },
+  { label: 'School selected', value: 'schoolSelected' },
   { label: 'Pipeline prerequisites complete', value: 'pipelinePrerequisitesComplete' }
 ]
 const comparisons: Array<{ label: string, value: string }> = [
@@ -225,6 +229,22 @@ function move(index: number, direction: -1 | 1) {
               @update:model-value="setKind(Number(index), String($event))"
             />
             <ReferenceSelect
+              v-if="item.kind === 'schoolSelected'"
+              :model-value="item.schoolId"
+              :items="references.schools || []"
+              placeholder="School"
+              class="min-w-36 flex-1"
+              @update:model-value="setProperty(Number(index), 'schoolId', $event)"
+            />
+            <USelect
+              v-if="item.kind === 'schoolSelected'"
+              :model-value="item.value !== false"
+              :items="[{ label: 'Selected', value: true }, { label: 'Not selected', value: false }]"
+              class="min-w-36"
+              aria-label="School selected"
+              @update:model-value="setItem(Number(index), { ...item, op: 'eq', value: $event })"
+            />
+            <ReferenceSelect
               v-if="item.kind === 'field'"
               :model-value="item.name || item.field"
               :items="references.fields"
@@ -285,7 +305,7 @@ function move(index: number, direction: -1 | 1) {
               @update:model-value="setProperty(Number(index), 'exists', $event)"
             />
             <USelect
-              v-if="!['hsptLinked', 'gpaRecord', 'pipelinePrerequisitesComplete', 'mappedInitialForm'].includes(item.kind)"
+              v-if="!['hsptLinked', 'gpaRecord', 'pipelinePrerequisitesComplete', 'mappedInitialForm', 'schoolSelected'].includes(item.kind)"
               :model-value="item.kind === 'label' ? (item.op === 'lacksLabel' ? 'lacksLabel' : 'hasLabel') : item.op || 'eq'"
               :items="options(item)"
               class="min-w-36"
@@ -344,14 +364,14 @@ function move(index: number, direction: -1 | 1) {
               @update:model-value="setValues(Number(index), $event.filter(value => value != null).map(String))"
             />
             <UInputTags
-              v-else-if="['in', 'nin'].includes(item.op) && !['label', 'hsptLinked', 'gpaRecord', 'gpaStatus', 'cycleRound'].includes(item.kind)"
+              v-else-if="['in', 'nin'].includes(item.op) && !['label', 'hsptLinked', 'gpaRecord', 'gpaStatus', 'cycleRound', 'schoolSelected'].includes(item.kind)"
               :model-value="conditionValueList(item)"
               placeholder="Enter a value and press Enter"
               class="min-w-44 flex-1"
               @update:model-value="setValues(Number(index), $event)"
             />
             <UInput
-              v-else-if="!['label', 'cycleRound', 'gpaStatus', 'hsptLinked', 'gpaRecord', 'mappedInitialForm', 'pipelinePrerequisitesComplete'].includes(item.kind) && !['isNull', 'notNull'].includes(item.op)"
+              v-else-if="!['label', 'cycleRound', 'gpaStatus', 'hsptLinked', 'gpaRecord', 'mappedInitialForm', 'pipelinePrerequisitesComplete', 'schoolSelected'].includes(item.kind) && !['isNull', 'notNull'].includes(item.op)"
               :model-value="item.value"
               :type="numericInput(item) ? 'number' : 'text'"
               placeholder="Value"
