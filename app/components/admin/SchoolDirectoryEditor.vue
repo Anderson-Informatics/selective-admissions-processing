@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { REPRESENTATIVE_GROUPS, representativeGroupLabel } from '../../../shared/representativeGroups'
+import { REPRESENTATIVE_GROUPS, representativeGroupLabel } from '~~/shared/representativeGroups'
 
 interface School { id: string, name: string, aliases: string[], active: boolean }
 interface Representative { userId: string, schoolIds: string[], groups?: string[], schoolPrimaryGroups?: Record<string, string[]>, active: boolean }

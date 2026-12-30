@@ -4,7 +4,7 @@ import { MetadataModel } from '~~/server/models/Metadata'
 import { ReviewStageModel } from '~~/server/models/ReviewStage'
 import { SchoolModel } from '~~/server/models/School'
 import { buildFormFieldOptions } from '~~/server/utils/mergeFields'
-import { REPRESENTATIVE_GROUPS } from '~~/shared/representativeGroups'
+import { REPRESENTATIVE_GROUPS } from '../../../../shared/representativeGroups'
 
 export default defineEventHandler(async (event) => {
   await connectDb()
